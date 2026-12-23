@@ -41,7 +41,7 @@
   "license": "GPL-3.0",
   "dependencies": {
     "axios": "^0.27.2",
-    "body-parser": "1.20.8",
+    "body-parser": "1.20.9",
     "cookie-parser": "^1.4.6",
     "engine.io": "6.6.10",
     "express": "4.22.3",
