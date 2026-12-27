@@ -255,7 +255,7 @@ def _expand_abbreviations(text: str) -> str:
         + _sentence_period(m), text,
     )
     text = _PERCENT_RE.sub(
-        lambda m: f"{m.group(1)} {_unit_form(m.group(1), 'процент', 'процента', 'процентов')}",
+        lambda m: m.group(0) if _english_numeric_context(m) else f"{m.group(1)} {_unit_form(m.group(1), 'процент', 'процента', 'процентов')}",
         text,
     )
     text = _NUMBER_SIGN_RE.sub(lambda m: "номера " if len(m.group(1)) > 1 else "номер ", text)
@@ -534,8 +534,8 @@ def _english_numeric_context(match: re.Match) -> bool:
     """Keep English decimal/date runs for the native bilingual frontend."""
     before = match.string[max(0, match.start() - 48):match.start()]
     after = match.string[match.end():match.end() + 48]
-    previous = re.search(r"([A-Za-zА-Яа-яЁё]+)\s*$", before)
-    following = re.match(r"\s*([A-Za-zА-Яа-яЁё]+)", after)
+    previous = re.search(r'([A-Za-zА-Яа-яЁё]+)[\s:,(«“"—–-]*$', before)
+    following = re.match(r'[\s,:;)»”"—–-]*([A-Za-zА-Яа-яЁё]+)', after)
     neighbor = previous or following
     return bool(neighbor and re.fullmatch(r"[A-Za-z]+", neighbor.group(1)))
 

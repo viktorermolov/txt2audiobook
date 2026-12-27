@@ -320,6 +320,7 @@ class TextQualityTests(unittest.TestCase):
         self.assertEqual("первый", clean.clean_text("I", heading=True))
         self.assertEqual("I am here.", clean.clean_text("I am here."))
         self.assertEqual("The value was 3.14. On 12.03.2024.", clean.clean_text("The value was 3.14. On 12.03.2024."))
+        self.assertEqual("Value: 3.14. The result is (3.14). The discount is 15%.", clean.clean_text("Value: 3.14. The result is (3.14). The discount is 15%."))
         self.assertEqual("Обновили Windows 3.1 сегодня.", clean.clean_text("Обновили Windows 3.1 сегодня."))
         self.assertEqual(5000, len(clean.clean_text("9" * 5000).split()))
 
