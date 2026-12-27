@@ -43,6 +43,10 @@ class SynthError(Exception):
     """Speech synthesis failure (shown to the user, Russian message)."""
 
 
+class _PermanentAccentError(SynthError):
+    """The pinned pronunciation frontend rejected text after local recovery."""
+
+
 class SynthCancelled(SynthError):
     """Internal signal: the user cancelled synthesis."""
 
@@ -360,6 +364,56 @@ def _has_speakable(text: str) -> bool:
     return any(c.isalnum() for c in text)
 
 
+# Use only on an actual UnsupportedAccent from the pinned frontend. Ordinary
+# hyphenated words, English, and valid explicit stress keep their original input.
+_ACCENT_TOKEN = re.compile(r"[а-яё+\u0301]+(?:-[а-яё+\u0301]+)*", re.I)
+
+
+def _repair_rejected_accents(text: str, model, phonemize, unsupported, nothing) -> str:
+    def supported(value: str) -> bool:
+        try:
+            return not phonemize(
+                value, pronunciations=model.pronunciations, frontend_name=model.frontend,
+            ).unknown
+        except (unsupported, nothing):
+            return False
+
+    def repair(match: re.Match) -> str:
+        word = match.group()
+        if not any(mark in word for mark in ("-", "+", "\u0301")):
+            return word
+        try:
+            phonemize(word, pronunciations=model.pronunciations, frontend_name=model.frontend)
+        except unsupported:
+            pass
+        except nothing:
+            return word
+        else:
+            return word
+        plain = word.replace("+", "").replace("\u0301", "")
+        if plain != word and supported(plain):
+            return plain
+        parts = plain.split("-")
+        if len(parts) > 1:
+            # Prefer the original compound where possible; split a stutter
+            # from its following word, or separate a rejected suffix.
+            candidates = []
+            if len(parts[0]) == 1:
+                candidates.append(parts[0] + ", " + "-".join(parts[1:]))
+            if len(parts) > 2:
+                if parts[0].casefold() == parts[1].casefold():
+                    candidates.append(" ".join(parts[:-2]) + " " + "-".join(parts[-2:]))
+                candidates.append("-".join(parts[:-1]) + " " + parts[-1])
+                candidates.append(" ".join(parts[:-2]) + " " + "-".join(parts[-2:]))
+            candidates.append(" ".join(parts))
+            for candidate in candidates:
+                if supported(candidate):
+                    return candidate
+        return word
+
+    return _ACCENT_TOKEN.sub(repair, text)
+
+
 class _TinyVanyaEngine:
     def __init__(self, model_path: Path, speaker: str, threads: int):
         # The shipped image has a read-only root filesystem. Recheck files at
@@ -386,10 +440,29 @@ class _TinyVanyaEngine:
 
         # The native frontend handles RU/EN, punctuation, context stress and
         # window splitting. Never filter English or unknown letters silently.
-        arr = np.asarray(self.model.speak(
-            text, voice=self.speaker, speed=speed, pitch_shift=pitch_shift,
-            pitch_range=pitch_range,
-        ), dtype=np.float32)
+        controls = dict(voice=self.speaker, speed=speed, pitch_shift=pitch_shift,
+                        pitch_range=pitch_range)
+        try:
+            audio = self.model.speak(text, **controls)
+        except ValueError as error:
+            # Import lazily so ordinary audio unit tests need no native frontend.
+            try:
+                from tiny_vanya.text import NothingToPronounce, UnsupportedAccent, phonemize
+            except ImportError:
+                raise error
+            if not isinstance(error, UnsupportedAccent):
+                raise
+            repaired = _repair_rejected_accents(
+                text, self.model, phonemize, UnsupportedAccent, NothingToPronounce,
+            )
+            if repaired == text:
+                raise _PermanentAccentError("TinyVanya не смог обработать ударение") from error
+            log.warning("TinyVanya: повтор с исправленной разметкой произношения")
+            try:
+                audio = self.model.speak(repaired, **controls)
+            except UnsupportedAccent as remaining:
+                raise _PermanentAccentError("TinyVanya не смог обработать ударение") from remaining
+        arr = np.asarray(audio, dtype=np.float32)
         if arr.ndim != 1 or arr.size < max(1, sample_rate // 12):
             raise SynthError("TinyVanya вернул пустой или некорректный звук")
         if not np.isfinite(arr).all():
@@ -478,6 +551,10 @@ def synthesize_plan(
                     break
                 except SynthCancelled:
                     raise
+                except _PermanentAccentError as exc:
+                    error = exc
+                    log.warning("Чанк %d: неподдерживаемая разметка произношения", chunk.index)
+                    break
                 except Exception as exc:
                     error = exc
                     # Do not print the book's text from third-party exceptions.
