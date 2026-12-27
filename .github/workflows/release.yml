@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Release only main
+        if: github.ref != 'refs/heads/main'
+        run: exit 1
+  test:
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+  publish:
+    needs: [guard, test]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Verify release version and immutable tag availability
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          IMAGE="${IMAGE,,}"
+          VERSION="$(python -c 'from app import __version__; print(__version__)')"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$VERSION"
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            echo "Version already tagged; never overwrite a release." >&2; exit 1
+          fi
+          TAGS="$(scripts/ghcr-tags.sh "$GITHUB_REPOSITORY")"
+          if grep -Fxq "$VERSION" <<<"$TAGS" || grep -Fxq "$TAG" <<<"$TAGS"; then
+            echo "Image tag already exists; never overwrite." >&2; exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+      - name: Build and upload by digest with SBOM and provenance
+        id: build
+        env:
+          IMAGE: ${{ steps.version.outputs.image }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/arm64 --sbom=true --provenance=mode=max \
+            --build-arg VERSION="$VERSION" --metadata-file "$RUNNER_TEMP/image.json" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" .
+          DIGEST="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")"
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+      - name: Test the exact uploaded image and verify release identity
+        env:
+          IMAGE: ${{ steps.version.outputs.image }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          RAW="$(docker buildx imagetools inspect --raw "$IMAGE@$DIGEST")"
+          jq -e '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1' <<<"$RAW"
+          jq -e '[.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length >= 1' <<<"$RAW"
+          docker pull "$IMAGE@$DIGEST"
+          test "$(docker image inspect -f '{{.Architecture}}' "$IMAGE@$DIGEST")" = arm64
+          test "$(docker run --rm --network none "$IMAGE@$DIGEST" python -c 'from app import __version__; print(__version__)')" = "$VERSION"
+          for voice in M1 F1; do
+            docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,size=512m,mode=1777 \
+              --user 1002:1002 --cap-drop ALL --security-opt no-new-privileges \
+              "$IMAGE@$DIGEST" python -m scripts.smoke_offline --speaker "$voice"
+          done
+      - name: Sign, verify and publish immutable version tags
+        env:
+          IMAGE: ${{ steps.version.outputs.image }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" "$IMAGE@$DIGEST"
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:$TAG" "$IMAGE@$DIGEST"
+          for tag in "$VERSION" "$TAG"; do
+            test "$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -r .digest)" = "$DIGEST"
+          done
+      - name: Create release tied to the signed image
+        env:
+          IMAGE: ${{ steps.version.outputs.image }}
+          TAG: ${{ steps.version.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          printf 'ARM64 image: `%s@%s`\n\nSource: `%s`\n\nUpgrade and rollback: see OPS.md at this tag.\n' "$IMAGE" "$DIGEST" "$GITHUB_SHA" > "$RUNNER_TEMP/notes"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/notes"

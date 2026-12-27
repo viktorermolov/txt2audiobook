@@ -1,12 +1,6 @@
 services:
   audiobook:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      # Use the host network for build RUN steps so apt/pip resolve DNS via the
-      # host resolver (BuildKit's default bridge can't reach DNS on this Pi).
-      network: host
-    image: claude-audiobook:latest
+    image: "${AUDIOBOOK_IMAGE:?Set the approved release image digest}"
     container_name: claude-audiobook
     restart: unless-stopped
     stop_grace_period: 90s
@@ -23,8 +17,7 @@ services:
     environment:
       AUDIOBOOK_CONFIG: /data/config/config.yaml
       TZ: Europe/Moscow
-      # Match tts.threads (PyTorch intra-op; applied after the model loads).
-      # 3 is fastest under the cpus limit below (3.5), the real thermal cap.
+      # Match tts.threads; TinyVanya sets the native ONNX thread pool.
       OMP_NUM_THREADS: "3"
       LOG_LEVEL: INFO
     volumes:
@@ -88,7 +81,7 @@ services:
         max-file: "3"
 
   cloudflared:
-    image: cloudflare/cloudflared:2026.10.0@sha256:9b49eed8f62806d5d45ddf59ecefb5710429598ea6d3fcccd2af938f621b2b07
+    image: cloudflare/cloudflared:2026.10.4@sha256:c6c7ae1d5dfdcb094ad344ed68ccffc26635c9c6be80965664c33baf064b0515
     profiles: ["tunnel"]
     restart: unless-stopped
     user: "${CLOUDFLARED_UID:-1002}:${CLOUDFLARED_GID:-1002}"

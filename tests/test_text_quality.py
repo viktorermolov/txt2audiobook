@@ -90,10 +90,10 @@ class TextQualityTests(unittest.TestCase):
     def test_units_city_year_dates_and_inflected_ordinals(self) -> None:
         with patch.object(clean, "num2words", side_effect=fake_num2words):
             self.assertEqual(
-                "один сантиметр. два сантиметра. пять сантиметров.",
+                "1 сантиметр. 2 сантиметра. 5 сантиметров.",
                 clean.clean_text("1 см. 2 см. 5 см."),
             )
-            self.assertEqual("пять сантиметров. Далее.", clean.clean_text("5 см. Далее."))
+            self.assertEqual("5 сантиметров. Далее.", clean.clean_text("5 см. Далее."))
             self.assertIn("11 сантиметров.", clean.clean_text("11 см."))
             self.assertIn("21 сантиметр.", clean.clean_text("21 см."))
             self.assertEqual("смотри текст", clean.clean_text("см. текст"))
@@ -131,7 +131,7 @@ class TextQualityTests(unittest.TestCase):
 
     @unittest.skipUnless(PathFinder.find_spec("num2words"), "num2words is not installed")
     def test_real_num2words_units_year_and_date(self) -> None:
-        self.assertIn("два сантиметра.", clean.clean_text("2 см."))
+        self.assertIn("2 сантиметра.", clean.clean_text("2 см."))
         self.assertIn("пятом году.", clean.clean_text("В 1905 г."))
         self.assertIn("марта", clean.clean_text("12.03.2024"))
 
@@ -167,16 +167,16 @@ class TextQualityTests(unittest.TestCase):
                 archive.writestr("OPS/chapter.xhtml", chapter)
             spoken = clean.clean_document(extract.extract(path)).full_text
         self.assertIn("слово", spoken)
-        self.assertIn("кс два", spoken)
-        self.assertIn("х два о", spoken)
+        self.assertIn("x 2", spoken)
+        self.assertIn("H 2 O", spoken)
         self.assertNotIn("один", spoken)
 
     def test_bare_numeric_lines_and_superscript_digits_survive(self) -> None:
         with patch.object(clean, "num2words", side_effect=fake_num2words):
             text = clean.clean_text("Глава\n5\n\nСтепень x².\n\n— 12 —")
-        self.assertIn("пять", text)
-        self.assertIn("кс два", text)
-        self.assertNotIn("двенадцать", text)
+        self.assertIn("5", text)
+        self.assertIn("x 2", text)
+        self.assertNotIn("12", text)
 
     def test_ambiguous_short_abbreviations_keep_ordinary_words(self) -> None:
         with patch.object(clean, "num2words", side_effect=fake_num2words):
@@ -185,7 +185,7 @@ class TextQualityTests(unittest.TestCase):
             self.assertEqual("— Не те. Другие.", clean.clean_text("— Не те. Другие."))
             self.assertEqual("Это то есть пример.", clean.clean_text("Это т. е. пример."))
             self.assertEqual("Театр имени Пушкина.", clean.clean_text("Театр им. Пушкина."))
-            self.assertEqual("смотри рисунок пять.", clean.clean_text("см. рис. 5."))
+            self.assertEqual("смотри рисунок 5.", clean.clean_text("см. рис. 5."))
 
     def test_expanded_abbreviations_end_sentences_only_when_they_should(self) -> None:
         with patch.object(clean, "num2words", side_effect=fake_num2words):
@@ -201,11 +201,11 @@ class TextQualityTests(unittest.TestCase):
         with patch.object(clean, "num2words", side_effect=fake_num2words):
             self.assertEqual("в 1943 150 танков", clean.clean_text("в 1943 150 танков"))
             self.assertEqual("Было 10000 рублей.", clean.clean_text("Было 10 000 рублей."))
-            self.assertEqual("два плюс два", clean.clean_text("2+2"))
+            self.assertEqual("2 плюс 2", clean.clean_text("2+2"))
             self.assertEqual(
-                "Рост пять процентов и один процент.", clean.clean_text("Рост 5% и 1%.")
+                "Рост 5 процентов и 1 процент.", clean.clean_text("Рост 5% и 1%.")
             )
-            self.assertEqual("Дом номер пять.", clean.clean_text("Дом №5."))
+            self.assertEqual("Дом номер 5.", clean.clean_text("Дом №5."))
             self.assertEqual("Это река и сад.", clean.clean_text("Это pека и cад."))
 
     def test_line_break_hyphen_keeps_real_compounds(self) -> None:
@@ -224,13 +224,13 @@ class TextQualityTests(unittest.TestCase):
         self.assertIn("двенадцатом году", clean.clean_text("В 1812 году война."))
         self.assertIn("двенадцатому году", clean.clean_text("К 1812 году всё кончилось."))
         self.assertIn("двенадцатого года", clean.clean_text("События 1812 года."))
-        self.assertIn("три года", clean.clean_text("Прошло 3 года."))
+        self.assertIn("3 года", clean.clean_text("Прошло 3 года."))
         self.assertIn("девятнадцатого века", clean.clean_text("Начало XIX века."))
         self.assertIn("двадцатом веке", clean.clean_text("В XX веке."))
         self.assertIn("девяностые годы", clean.clean_text("В 90-е годы."))
         self.assertIn("первый раз", clean.clean_text("1-ый раз."))
-        self.assertIn("пятьсот граммов", clean.clean_text("500 г. муки"))
-        self.assertIn("пятьдесят процентов", clean.clean_text("50% людей"))
+        self.assertIn("500 граммов", clean.clean_text("500 г. муки"))
+        self.assertIn("50 процентов", clean.clean_text("50% людей"))
 
 
     @unittest.skipUnless(PathFinder.find_spec("num2words"), "num2words is not installed")
@@ -239,8 +239,8 @@ class TextQualityTests(unittest.TestCase):
         self.assertIn("трёхсотого года до нашей эры", clean.clean_text("Около 300 г. до н. э. жили."))
         self.assertIn("пятидесятом году до нашей эры", clean.clean_text("Это было в 50 г. до н. э."))
         self.assertIn("двенадцатому году", clean.clean_text("К 1812 г. всё кончилось."))
-        self.assertIn("пятьсот граммов муки", clean.clean_text("500 г. муки"))
-        self.assertIn("пятьдесят граммов муки", clean.clean_text("В 50 г. муки"))
+        self.assertIn("500 граммов муки", clean.clean_text("500 г. муки"))
+        self.assertIn("50 граммов муки", clean.clean_text("В 50 г. муки"))
 
     def test_hyphen_join_is_linear_on_long_unspaced_runs(self) -> None:
         import time
@@ -298,9 +298,9 @@ class TextQualityTests(unittest.TestCase):
             "Около 300 г. до н. э. жили.": "Около трёхсотого года до нашей эры жили.",
             "Это было в 988 г. давно.": "в девятьсот восемьдесят восьмом году давно.",
             "Жил до 1990 г. там.": "до тысяча девятьсот девяностого года там.",
-            "Возьмите по 300 г. муки.": "по триста граммов муки.",
-            "Нужно около 200 г. масла.": "около двести граммов масла.",
-            "Набрал до 500 г. веса.": "до пятьсот граммов веса.",
+            "Возьмите по 300 г. муки.": "по 300 граммов муки.",
+            "Нужно около 200 г. масла.": "около 200 граммов масла.",
+            "Набрал до 500 г. веса.": "до 500 граммов веса.",
         }
         for source, expected in cases.items():
             with self.subTest(source=source):
@@ -311,6 +311,28 @@ class TextQualityTests(unittest.TestCase):
         ranged = clean.clean_text("Олег правил с 879 по 912 г. Потом пришёл Игорь.")
         self.assertIn("с восемьсот семьдесят девятого по девятьсот двенадцатый год.", ranged)
         self.assertEqual(2, len(clean.split_sentences(ranged)))
+
+    def test_preserve_mixed_latin_time_and_explicit_stress(self):
+        self.assertEqual("I love Windows 11. API в 15:30.", clean.clean_text("I love Windows 11. API в 15:30."))
+        self.assertEqual("зам+ок и мо+я", clean.clean_text("замо́к и мо+я"))
+        self.assertEqual("Глава четырнадцатая", clean.clean_text("Глава XIV"))
+        self.assertEqual("Пётр первый, Екатерина вторая", clean.clean_text("Пётр I, Екатерина II"))
+        self.assertEqual("первый", clean.clean_text("I", heading=True))
+        self.assertEqual("I am here.", clean.clean_text("I am here."))
+        self.assertEqual(5000, len(clean.clean_text("9" * 5000).split()))
+
+    def test_epub_failed_spine_section_does_not_silently_omit_book_text(self):
+        class Item:
+            properties = []
+            def get_id(self): return "broken"
+            def get_type(self): return 9
+            def get_content(self): raise RuntimeError("broken")
+        book = types.SimpleNamespace(get_items=lambda: [Item()],
+              get_metadata=lambda *_: [], spine=[("broken", "yes")])
+        ebooklib = types.SimpleNamespace(ITEM_DOCUMENT=9, epub=types.SimpleNamespace(read_epub=lambda *a, **kw: book))
+        with patch.dict(sys.modules, {"ebooklib": ebooklib}), patch.object(extract, "_validate_epub_archive"), patch.object(extract, "_epub_series_metadata", return_value=(None, None)):
+            with self.assertRaisesRegex(extract.ExtractError, "раздел EPUB"):
+                extract._extract_epub(Path("dummy.epub"))
 
     def test_ligature_punctuation_keeps_intonation_and_sentence_breaks(self) -> None:
         sentences = clean.split_sentences(clean.clean_text("Ты серьёзно⁈ Мы уходим‼ Правда⁇"))

@@ -239,10 +239,10 @@ class WorkflowTests(unittest.TestCase):
 
         path = self.root / "metadata.opf"
         write_opf(path, {"title": "Книга", "author": "Автор", "source_name": "b.fb2",
-                         "series": "Цикл", "series_index": "2"}, "eugene")
+                         "series": "Цикл", "series_index": "2", "narrator": "TinyVanya M1"})
         raw = path.read_text(encoding="utf-8")
         self.assertIn("<dc:creator>Автор</dc:creator>", raw)
-        self.assertIn('opf:role="nrt">Silero eugene<', raw)
+        self.assertIn('opf:role="nrt">TinyVanya M1<', raw)
         self.assertNotIn(" role=", raw)
         root = ET.parse(path).getroot()
         self.assertEqual("{http://www.idpf.org/2007/opf}package", root.tag)

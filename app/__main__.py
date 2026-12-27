@@ -31,10 +31,13 @@ log = get_logger("main")
 async def amain(cfg) -> None:
     setup_logging()
     log.info(
-        "Конфигурация загружена. Движок: Silero %s, голос: %s",
+        "Конфигурация загружена. Движок: %s, голос: %s",
         cfg.tts.model, cfg.tts.speaker,
     )
 
+    # Fail before accepting books if the release lacks the pinned model.
+    from .pipeline.synth import ensure_voice
+    ensure_voice(cfg.tts.model, cfg.tts.speaker)
     store = Store(cfg.paths.state / "jobs.db")
     reset = store.reconcile_on_startup(cfg.paths.work)
     if reset:

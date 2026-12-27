@@ -20,13 +20,13 @@ if _STUBBED_NUM2WORDS:
     sys.modules["num2words"] = module
 
 from app.pipeline import assemble, synth  # noqa: E402 - temporary dependency stub above
-RealSileroEngine = synth._SileroEngine
+RealTinyVanyaEngine = synth._TinyVanyaEngine
 
 if _STUBBED_NUM2WORDS:
     del sys.modules["num2words"]
 
 
-def write_wav(path: Path, *, rate: int = 8000, frames: int = 8000,
+def write_wav(path: Path, *, rate: int = 24000, frames: int = 24000,
               amplitude: int = 4096) -> None:
     with wave.open(str(path), "wb") as output:
         output.setnchannels(1)
@@ -64,7 +64,7 @@ class AudioTests(unittest.TestCase):
         FakeEngine.silent_once = set()
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.model = self.root / "model.pt"
+        self.model = self.root / "m1.onnx"
         self.model.write_bytes(b"fake model")
         self.audio = self.root / "audio"
         self.plan = [
@@ -72,7 +72,7 @@ class AudioTests(unittest.TestCase):
             synth.Chunk(1, 1, "Вторая", "второй фрагмент"),
             synth.Chunk(2, 1, None, "третий фрагмент"),
         ]
-        self.engine = patch.object(synth, "_SileroEngine", FakeEngine)
+        self.engine = patch.object(synth, "_TinyVanyaEngine", FakeEngine)
         self.engine.start()
 
     def tearDown(self) -> None:
@@ -84,7 +84,7 @@ class AudioTests(unittest.TestCase):
             plan or self.plan,
             self.model,
             self.audio,
-            sample_rate=8000,
+            sample_rate=24000,
             retries=0,
             **kwargs,
         )
@@ -102,18 +102,27 @@ class AudioTests(unittest.TestCase):
         self.synthesize(sentence_silence=0.7)
         self.assertEqual(3, len(FakeEngine.calls))
 
-    def test_silenced_ledger_is_reported_on_resume(self) -> None:
+    def test_failed_speech_is_never_cached_as_silence_and_resumes(self) -> None:
         FakeEngine.fail_texts = {"второй фрагмент"}
-        silenced: list[int] = []
-        self.synthesize(silenced_out=silenced)
-        self.assertEqual([1], silenced)
-        self.assertTrue((self.audio / "silenced.json").exists())
-
+        with self.assertRaisesRegex(synth.SynthError, "Фрагмент 2 из 3"):
+            self.synthesize()
+        self.assertTrue((self.audio / "chunk_00000.wav").exists())
+        self.assertFalse((self.audio / "chunk_00001.wav").exists())
+        self.assertFalse((self.audio / "silenced.json").exists())
+        FakeEngine.fail_texts.clear()
         FakeEngine.calls = []
-        resumed: list[int] = []
-        self.synthesize(silenced_out=resumed)
-        self.assertEqual([1], resumed)
-        self.assertEqual([], FakeEngine.calls)
+        self.synthesize()
+        self.assertEqual(["второй фрагмент", "третий фрагмент"], FakeEngine.calls)
+
+    def test_speed_pitch_and_model_identity_invalidate_cache(self) -> None:
+        self.synthesize()
+        FakeEngine.calls = []
+        self.synthesize(speed=1.1, pitch_shift=-0.1)
+        self.assertEqual(3, len(FakeEngine.calls))
+        FakeEngine.calls = []
+        with patch.dict(synth._MODEL_SHA256_ALLOWLIST, {"m1.json": "a" * 64}):
+            self.synthesize(speed=1.1, pitch_shift=-0.1)
+        self.assertEqual(3, len(FakeEngine.calls))
 
     def test_cancellation_precedes_cache_hit(self) -> None:
         self.synthesize()
@@ -127,21 +136,17 @@ class AudioTests(unittest.TestCase):
             self.synthesize(plan=one)
         self.assertFalse((self.audio / "chunk_00000.wav").exists())
 
-    def test_three_consecutive_failures_abort_before_ratio_limit(self) -> None:
-        plan = [synth.Chunk(i, 0, None, f"сбой{i}") for i in range(100)]
-        FakeEngine.fail_texts = {f"сбой{i}" for i in range(3)}
-
-        with self.assertRaisesRegex(synth.SynthError, "3 фрагмента подряд"):
-            self.synthesize(plan=plan)
-
-        self.assertTrue((self.audio / "chunk_00000.wav").exists())
-        self.assertTrue((self.audio / "chunk_00001.wav").exists())
-        self.assertFalse((self.audio / "chunk_00002.wav").exists())
+    def test_first_failed_speech_aborts_before_later_chunks(self) -> None:
+        FakeEngine.fail_texts = {"первый фрагмент"}
+        with self.assertRaisesRegex(synth.SynthError, "Фрагмент 1 из 3"):
+            self.synthesize()
+        self.assertEqual(["первый фрагмент"], FakeEngine.calls)
+        self.assertFalse((self.audio / "chunk_00000.wav").exists())
 
     def test_wav_validation_requires_expected_pcm_payload(self) -> None:
         path = self.root / "bad.wav"
         write_wav(path)
-        self.assertTrue(synth._wav_is_valid(path, 8000))
+        self.assertTrue(synth._wav_is_valid(path, 24000))
         self.assertFalse(synth._wav_is_valid(path, 48000))
         with wave.open(str(path), "wb") as output:
             output.setnchannels(1)
@@ -164,109 +169,63 @@ class AudioTests(unittest.TestCase):
 
         self.assertEqual(["второй фрагмент"], FakeEngine.calls)
         self.assertTrue(synth._wav_is_valid(
-            silent, 8000, require_speech=True, tail_frames=3200,
+            silent, 24000, require_speech=True, tail_frames=9600,
         ))
 
     def test_empty_speech_wav_is_retried(self) -> None:
         FakeEngine.silent_once = {"второй фрагмент"}
         synth.synthesize_plan(
-            self.plan, self.model, self.audio, sample_rate=8000, retries=1,
+            self.plan, self.model, self.audio, sample_rate=24000, retries=1,
         )
         self.assertEqual(2, FakeEngine.calls.count("второй фрагмент"))
         self.assertFalse((self.audio / "silenced.json").exists())
 
-    def test_silence_ledger_allows_intentional_silence_on_resume(self) -> None:
-        FakeEngine.fail_texts = {"второй фрагмент"}
-        self.synthesize()
+    def test_only_punctuation_may_intentionally_pause(self) -> None:
+        plan = [self.plan[0], synth.Chunk(1, 0, None, "— …"), self.plan[2]]
+        self.synthesize(plan)
+        self.assertEqual(["первый фрагмент", "третий фрагмент"], FakeEngine.calls)
+        self.assertTrue(synth._wav_is_valid(self.audio / "chunk_00001.wav", 24000))
         FakeEngine.calls = []
-        self.synthesize()
+        self.synthesize(plan)
         self.assertEqual([], FakeEngine.calls)
 
-    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
     def test_model_nonfinite_samples_are_rejected_before_pcm_conversion(self) -> None:
         import numpy as np
-
-        class Tensor:
-            def detach(self):
-                return self
-
-            def cpu(self):
-                return self
-
-            def numpy(self):
-                return np.full(8000, np.nan, dtype=np.float32)
-
-        engine = object.__new__(RealSileroEngine)
-        engine.model = types.SimpleNamespace(apply_tts=lambda **_: Tensor())
-        engine.speaker = "eugene"
+        engine = object.__new__(RealTinyVanyaEngine)
+        engine.model = types.SimpleNamespace(speak=lambda *a, **kw: np.full(24000, np.nan, dtype=np.float32))
+        engine.speaker = "M1"
         out = self.root / "nonfinite.wav"
         with self.assertRaisesRegex(synth.SynthError, "некорректные значения"):
-            engine.synth_to_wav(
-                "текст", out, sample_rate=8000, put_accent=True,
-                put_yo=True, sentence_silence=0.4,
-            )
+            engine.synth_to_wav("текст", out, sample_rate=24000, speed=1.2,
+                                pitch_shift=-0.173, pitch_range=1.0, sentence_silence=0.4)
         self.assertFalse(out.exists())
 
-    def test_too_long_chunk_is_split_at_sentences_instead_of_silenced(self) -> None:
+    def test_native_frontend_receives_mixed_text_and_voice_controls_without_filtering(self) -> None:
         import numpy as np
-
-        calls: list[str] = []
-
-        class Tensor:
-            def __init__(self, n: int) -> None:
-                self.n = n
-
-            def detach(self):
-                return self
-
-            def cpu(self):
-                return self
-
-            def numpy(self):
-                return np.full(self.n, 0.25, dtype=np.float32)
-
-        def apply_tts(*, text, **_):
-            calls.append(text)
-            if len(text) > 40:
-                raise ValueError("Model couldn't generate your text, probably it's too long")
-            return Tensor(8000)
-
-        engine = object.__new__(RealSileroEngine)
-        engine.model = types.SimpleNamespace(apply_tts=apply_tts)
-        engine.speaker = "eugene"
-        text = "Первое предложение тут. Второе предложение здесь. Третье и последнее."
-        out = self.root / "split.wav"
-        engine.synth_to_wav(
-            text, out, sample_rate=8000, put_accent=True, put_yo=True, sentence_silence=0,
-        )
-        spoken = [part for part in calls if len(part) <= 40]
-        self.assertEqual(text, " ".join(spoken))
-        self.assertTrue(all(part.rstrip()[-1] in ".!?" for part in spoken[:-1]))
+        from unittest.mock import Mock
+        speak = Mock(return_value=np.full(24000, 0.25, dtype=np.float32))
+        engine = object.__new__(RealTinyVanyaEngine)
+        engine.model = types.SimpleNamespace(speak=speak)
+        engine.speaker = "M1"
+        text = "Первое предложение. Hello, world! Встреча в 15:30."
+        out = self.root / "mixed.wav"
+        engine.synth_to_wav(text, out, sample_rate=24000, speed=1.2,
+                            pitch_shift=-0.173, pitch_range=1.0, sentence_silence=0.4)
+        speak.assert_called_once_with(text, voice="M1", speed=1.2, pitch_shift=-0.173, pitch_range=1.0)
         with wave.open(str(out)) as audio:
-            pause = int(synth._SPLIT_PAUSE_SEC * 8000)
-            self.assertEqual(len(spoken) * 8000 + (len(spoken) - 1) * pause, audio.getnframes())
+            self.assertEqual(33600, audio.getnframes())
 
-    def test_other_model_errors_are_not_split(self) -> None:
-        calls: list[str] = []
-
-        def apply_tts(*, text, **_):
-            calls.append(text)
-            raise KeyError("ʃ")
-
-        engine = object.__new__(RealSileroEngine)
-        engine.model = types.SimpleNamespace(apply_tts=apply_tts)
-        engine.speaker = "eugene"
-        with self.assertRaises(KeyError):
-            engine.synth_to_wav(
-                "Одно. Два. Три.", self.root / "x.wav", sample_rate=8000,
-                put_accent=True, put_yo=True, sentence_silence=0,
-            )
-        self.assertEqual(1, len(calls))
-
-    def test_split_in_half_prefers_sentence_then_clause_boundaries(self) -> None:
-        self.assertEqual(("Раз два.", "Три четыре."), synth._split_in_half("Раз два. Три четыре."))
-        self.assertEqual(("Раз два,", "три четыре"), synth._split_in_half("Раз два, три четыре"))
-        self.assertIsNone(synth._split_in_half("Слово"))
+    def test_model_error_not_converted_to_audio(self) -> None:
+        from unittest.mock import Mock
+        speak = Mock(side_effect=ValueError("unknown phoneme"))
+        engine = object.__new__(RealTinyVanyaEngine)
+        engine.model = types.SimpleNamespace(speak=speak)
+        engine.speaker = "M1"
+        with self.assertRaises(ValueError):
+            engine.synth_to_wav("Одно. Два.", self.root / "x.wav", sample_rate=24000,
+                                speed=1.2, pitch_shift=-0.173, pitch_range=1.0, sentence_silence=0)
+        self.assertEqual(1, speak.call_count)
+        self.assertFalse((self.root / "x.wav").exists())
 
     def test_part_metadata_uses_title_from_full_plan(self) -> None:
         info = assemble._ChunkInfo(self.plan[2], self.root / "x.wav", 1.0)
@@ -310,7 +269,7 @@ class AudioTests(unittest.TestCase):
 
     def test_assemble_replaces_final_only_after_success(self) -> None:
         wav = self.root / "source.wav"
-        write_wav(wav, frames=8000)
+        write_wav(wav, rate=8000, frames=8000)
         final = self.root / "output" / "book.m4b"
         final.parent.mkdir()
         final.write_bytes(b"previous")
@@ -318,7 +277,7 @@ class AudioTests(unittest.TestCase):
         def fake_ffmpeg(_wavs, _meta, output, *_args, **_kwargs):
             output.write_bytes(b"new")
 
-        with patch.object(assemble, "_run_ffmpeg", fake_ffmpeg):
+        with patch.object(assemble, "_run_ffmpeg", fake_ffmpeg), patch.object(assemble, "_verify_m4b"):
             outputs = assemble.assemble(
                 [self.plan[0]], [wav], final.parent, "book",
                 title="Книга", author=None, sample_rate=8000, max_part_mib=1,
@@ -326,6 +285,20 @@ class AudioTests(unittest.TestCase):
             )
         self.assertEqual([final], outputs)
         self.assertEqual(b"new", final.read_bytes())
+
+    def test_invalid_m4b_does_not_replace_existing_final(self):
+        wav = self.root / "source.wav"
+        write_wav(wav)
+        final = self.root / "output" / "book.m4b"
+        final.parent.mkdir()
+        final.write_bytes(b"previous")
+        def fake_ffmpeg(_wavs, _meta, output, *_args, **_kwargs):
+            output.write_bytes(b"not an m4b")
+        with patch.object(assemble, "_run_ffmpeg", fake_ffmpeg):
+            with self.assertRaises(assemble.AssembleError):
+                assemble.assemble([self.plan[0]], [wav], final.parent, "book",
+                                  title="Книга", author=None, work_dir=self.root / "work")
+        self.assertEqual(b"previous", final.read_bytes())
 
     def test_default_assembly_never_splits_a_huge_book(self) -> None:
         wavs = [self.root / "first.wav", self.root / "second.wav"]
@@ -338,6 +311,7 @@ class AudioTests(unittest.TestCase):
         with (
             patch.object(assemble, "_wav_duration", return_value=1_000_000_000.0),
             patch.object(assemble, "_run_ffmpeg", fake_ffmpeg),
+            patch.object(assemble, "_verify_m4b"),
         ):
             outputs = assemble.assemble(
                 self.plan[:2], wavs, self.root / "output", "book",

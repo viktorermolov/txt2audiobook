@@ -200,6 +200,7 @@ class CoverTests(unittest.TestCase):
         with (
             patch('app.pipeline.assemble._cover_muxes', return_value=False),
             patch('app.pipeline.assemble._run_ffmpeg', side_effect=mux),
+            patch('app.pipeline.assemble._verify_m4b'),
         ):
             result = assemble(plan, [wav], self.root / 'out', 'book', **kwargs)
         self.assertEqual([None], calls)

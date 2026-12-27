@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -41,31 +42,14 @@ class TelegramConfig(BaseModel):
 
 
 class TTSConfig(BaseModel):
-    # Legacy Piper keys (voice/length_scale) are silently ignored if present.
-    # protected_namespaces=() lets us have a field literally named `model`.
-    model_config = ConfigDict(extra="ignore", protected_namespaces=(), hide_input_in_errors=True)
-
-    # Silero model package id (downloaded from models.silero.ai) and speaker.
-    model: str = "v5_5_ru"
-    speaker: str = "eugene"
-    # Synthesis sample rate: Silero supports 8000 / 24000 / 48000.
-    # 48000 measures the SAME speed as 24000 on the Pi (the vocoder is native
-    # 48 kHz), so high quality is free — keep it.
-    sample_rate: int = 48000
-
-    @field_validator("sample_rate")
-    @classmethod
-    def _sample_rate(cls, value: int) -> int:
-        if value not in {8000, 24000, 48000}:
-            raise ValueError("Частота Silero должна быть 8000, 24000 или 48000 Гц")
-        return value
-    # Silero auto-places stress (accent) and ё — both improve Russian prosody.
-    put_accent: bool = True
-    put_yo: bool = True
-    # Trailing pause appended after each chunk, seconds.
+    model_config = ConfigDict(extra="forbid", protected_namespaces=(), hide_input_in_errors=True)
+    model: Literal["tiny-vanya-0.4.14"] = "tiny-vanya-0.4.14"
+    speaker: Literal["M1", "F1"] = "M1"
+    sample_rate: Literal[24000] = 24000
+    speed: float = Field(default=1.2, ge=0.25, le=4)
+    pitch_shift: float = Field(default=-0.173, ge=-0.6, le=0.6)
+    pitch_range: float = Field(default=1.0, ge=0, le=3)
     sentence_silence: float = Field(default=0.4, ge=0, le=5)
-    # Torch CPU threads. Measured on the Pi 4 under the 3.5-CPU compose quota:
-    # 1 → 2.2x real time, 2 → 2.8x, 3 → 3.1x, 4 → 2.9x (quota contention).
     threads: int = Field(default=3, ge=1, le=4)
 
 
@@ -82,9 +66,9 @@ class PathsConfig(BaseModel):
 class ProcessingConfig(BaseModel):
     model_config = _PRIVATE
 
-    chunk_chars: int = Field(default=800, ge=100, le=800)
+    chunk_chars: int = Field(default=500, ge=100, le=800)
     audio_bitrate: str = "64k"
-    audio_sample_rate: int = 48000
+    audio_sample_rate: Literal[24000] = 24000
     synth_retries: int = Field(default=2, ge=0, le=5)
     # Playback tempo baked into the M4B (1.0 = narrator's natural pace).
     # Pitch-preserving (ffmpeg atempo). Most players can also do this live.

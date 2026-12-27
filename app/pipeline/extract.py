@@ -391,44 +391,45 @@ def _extract_fb2(path: Path) -> Document:
         return first or second
 
     def _walk_section(section, lead_title: str | None, depth: int = 0) -> None:
-        """Leaf sections are chapters; "Часть → Глава" nesting keeps marks.
-
-        A parent title with no prose of its own is carried into its first
-        child's title so it is neither lost nor voiced as a separate body."""
-        title_els = section.xpath("./*[local-name()='title']")
-        title_nodes = []
-        for tel in title_els:
-            title_nodes.extend(tel.xpath(".//text()"))
-        sec_title = " ".join(t.strip() for t in title_nodes if t.strip()) or None
-        title = _join_titles(lead_title, sec_title)
-        # Paragraphs living inside the section's own <title> are the title —
-        # keep them out of the body, or the title gets voiced twice
-        # (build_plan prepends the title before the body).
-        excluded = {el for tel in title_els for el in tel.iter()}
-        children = section.xpath("./*[local-name()='section']")
+        """Keep body prose and nested sections in document order."""
+        title_nodes = section.xpath("./*[local-name()='title']//text()")
+        title = _join_titles(lead_title, " ".join(t.strip() for t in title_nodes if t.strip()) or None)
         if depth >= _FB2_MAX_SECTION_DEPTH:
-            children = []  # Pathological nesting: treat the rest as one chapter.
-        excluded |= {el for child in children for el in child.iter()}
-        # FB2 poetry stores lines in <v>, not <p>. Keep all common prose and
-        # verse blocks, including those in notes bodies; neither is metadata.
-        own = "\n\n".join(_text_blocks(section, excluded))
-        if own.strip():
-            chapters.append(Chapter(title=title, text=own))
-            title = None
-        for i, child in enumerate(children):
-            _walk_section(child, title if i == 0 else None, depth + 1)
+            excluded = {el for tel in section.xpath("./*[local-name()='title']") for el in tel.iter()}
+            body = "\n\n".join(_text_blocks(section, excluded))
+            if body.strip():
+                chapters.append(Chapter(title=title, text=body))
+            return
+        pending: list[str] = []
+
+        def flush() -> None:
+            nonlocal title
+            body = "\n\n".join(pending)
+            if body.strip():
+                chapters.append(Chapter(title=title, text=body))
+                title = None
+            pending.clear()
+
+        for child in section:
+            if not isinstance(child.tag, str):
+                continue
+            kind = etree.QName(child).localname
+            if kind == "title":
+                continue
+            if kind == "section":
+                flush()
+                _walk_section(child, title, depth + 1)
+                title = None
+            elif kind in {"p", "v", "subtitle", "text-author"}:
+                body = "".join(child.itertext()).strip()
+                if body:
+                    pending.append(body)
+            else:
+                pending.extend(_text_blocks(child))
+        flush()
 
     for body in bodies:
-        sections = body.xpath("./*[local-name()='section']")
-        if sections:
-            for sec in sections:
-                _walk_section(sec, None)
-        else:
-            # Flat bodies occur in older FB2 files and may contain poetry.
-            blocks = _text_blocks(body)
-            text = "\n\n".join(blocks)
-            if text.strip():
-                chapters.append(Chapter(title=None, text=text))
+        _walk_section(body, None)
 
     if not chapters:
         raise ExtractError("FB2 не содержит текста")
@@ -572,7 +573,9 @@ def _extract_epub(path: Path) -> Document:
     ordered = []
     for sid in spine_ids:
         it = items_by_id.get(sid)
-        if (it is not None and it.get_type() == ebooklib.ITEM_DOCUMENT
+        if it is None:
+            raise ExtractError("EPUB содержит отсутствующий раздел в оглавлении")
+        if (it.get_type() == ebooklib.ITEM_DOCUMENT
                 and "nav" not in getattr(it, "properties", [])):
             ordered.append(it)
     if not book.spine:
@@ -582,12 +585,13 @@ def _extract_epub(path: Path) -> Document:
             and "nav" not in getattr(it, "properties", [])
         ]
 
-    for it in ordered:
+    for index, it in enumerate(ordered, 1):
         try:
             content = it.get_content()
-        except Exception:
-            continue
-        text = _strip_html(content.decode("utf-8", errors="replace"))
+            encoding = "utf-16" if content.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+            text = _strip_html(content.decode(encoding))
+        except Exception as error:
+            raise ExtractError(f"Не удалось прочитать раздел EPUB {index}; книга не будет озвучена частично") from error
         text = text.strip()
         if not text:
             continue
