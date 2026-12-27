@@ -74,11 +74,8 @@ class AudioTests(unittest.TestCase):
         ]
         self.engine = patch.object(synth, "_TinyVanyaEngine", FakeEngine)
         self.engine.start()
-        self.sensor = patch.object(synth, "_pi_cpu_temperature_sensor", return_value=None)
-        self.sensor.start()
 
     def tearDown(self) -> None:
-        self.sensor.stop()
         self.engine.stop()
         self.tmp.cleanup()
 
@@ -91,43 +88,6 @@ class AudioTests(unittest.TestCase):
             retries=0,
             **kwargs,
         )
-
-    def test_thermal_cooling_hysteresis(self):
-        sensor = self.root / "temp"
-        sensor.write_text("76000")
-        readings = iter(["75000", "71000"])
-        with patch.object(synth.time, "sleep", side_effect=lambda _: sensor.write_text(next(readings))) as pause:
-            synth._wait_for_cpu_cooling(sensor, None)
-        self.assertEqual(2, pause.call_count)
-
-    def test_hot_cpu_stops_without_losing_completed_chunk(self):
-        sensor = self.root / "temp"
-        sensor.write_text("70000")
-        original = FakeEngine.synth_to_wav
-        def hot(engine, *args, **kwargs):
-            original(engine, *args, **kwargs)
-            sensor.write_text("80000")
-        with patch.object(synth, "_pi_cpu_temperature_sensor", return_value=sensor), \
-             patch.object(FakeEngine, "synth_to_wav", hot):
-            with self.assertRaisesRegex(synth.SynthError, "80 °C"):
-                self.synthesize()
-        self.assertEqual(1, len(FakeEngine.calls))
-        self.assertTrue((self.audio / "chunk_00000.wav").exists())
-        self.assertFalse((self.audio / "chunk_00001.wav").exists())
-
-    def test_thermal_cooling_is_cancellable_and_bounded(self):
-        sensor = self.root / "temp"
-        sensor.write_text("76000")
-        with self.assertRaises(synth.SynthCancelled):
-            synth._wait_for_cpu_cooling(sensor, lambda: True)
-        with patch.object(synth.time, "monotonic", side_effect=[0, 121]), \
-             patch.object(synth.time, "sleep") as pause:
-            with self.assertRaisesRegex(synth.SynthError, "две минуты"):
-                synth._wait_for_cpu_cooling(sensor, None)
-        pause.assert_not_called()
-        sensor.write_text("invalid")
-        with self.assertRaisesRegex(synth.SynthError, "Датчик"):
-            synth._wait_for_cpu_cooling(sensor, None)
 
     def test_cache_is_tied_to_settings_and_legacy_wavs_are_invalidated(self) -> None:
         self.audio.mkdir()

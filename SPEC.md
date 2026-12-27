@@ -1,6 +1,6 @@
 # Txt2Audiobook specification
 
-Version 0.2.1; self-hosted CPU-only application, designed for Raspberry Pi 4 (8 GB, ARM64). The preceding development version 0.1.0 used Silero/PyTorch. No paid API or cloud TTS.
+Version 0.2.2; self-hosted CPU-only application, designed for Raspberry Pi 4 (8 GB, ARM64). The preceding development version 0.1.0 used Silero/PyTorch. No paid API or cloud TTS.
 
 ## Input and output
 
@@ -10,7 +10,7 @@ Extract chapters and metadata, preserve prose in reading order and fail explicit
 
 ## Synthesis
 
-One active conversion on ONNX Runtime CPU, TinyVanya 0.4.14 (source commit 4c2bd5ccae1fd397c192d4bcb2d9962a2c6acc20). Both graphs and matching metadata and wheel are pinned by SHA-256 and shipped in the read-only release image; no runtime downloads or PyTorch. ONNX Runtime 1DS telemetry is disabled before initialization. M1 is preferred (male); F1 optional. Output native mono 24 kHz; voice speed 1.2, pitch shift -0.173, pitch range 1.0, 3 threads and 0.4 s chunk pause by default. When the Pi CPU thermal sensor is visible, synthesis pauses between chunks above 75 °C until 72 °C; at 80 °C or failed cooling it stops with cached audio preserved. This is a chunk-boundary safeguard, not a continuous temperature cap. The persisted work plan keeps chapter boundaries; frontend splits large requests to its native window. A failed spoken chunk is retried and then fails the job, retaining good chunks; markup-only chunks may be intentional silence.
+One active conversion on ONNX Runtime CPU, TinyVanya 0.4.14 (source commit 4c2bd5ccae1fd397c192d4bcb2d9962a2c6acc20). Both graphs and matching metadata and wheel are pinned by SHA-256 and shipped in the read-only release image; no runtime downloads or PyTorch. ONNX Runtime 1DS telemetry is disabled before initialization. M1 is preferred (male); F1 optional. Output native mono 24 kHz; voice speed 1.2, pitch shift -0.173, pitch range 1.0, 3 threads and 0.4 s chunk pause by default. Raspberry Pi uses its stock firmware thermal management, as with the previous Silero engine. The persisted work plan keeps chapter boundaries; frontend splits large requests to its native window. A failed spoken chunk is retried and then fails the job, retaining good chunks; markup-only chunks may be intentional silence.
 
 Cache manifests include engine/model/metadata hash, plan hash, effective voice, speed, pitch, rate and pause. Legacy or nonmatching caches cannot mix with new speech. Unfinished legacy jobs re-extract retained source and rebuild the plan; READY/DONE bytes and existing library items are unchanged. A new job can read English words directly; other languages are not an advertised capability. Absolute long-form quality and Pi speed require physical measurement; no model-card benchmark is a Pi guarantee.
 

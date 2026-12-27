@@ -22,7 +22,7 @@ docker pull "$IMAGE@$DIGEST"
 test "$(docker image inspect -f '{{.Architecture}}' "$IMAGE@$DIGEST")" = arm64
 ```
 
-Run the offline smoke from TESTING on that exact image before production and again with the actual deployed configuration (matching voice and thread count). Verify the container can read the host CPU thermal-zone type and temperature before Pi deployment; synthesis pauses above 75 °C between native chunks and stops at 80 °C (or after a two-minute unsuccessful cooldown), preserving cached audio. Allow the Pi to cool between tests and monitor temperature continuously; a short smoke does not establish sustained whole-book thermal behavior. Keep limits low enough for the Pi's other services. Confirm old queue quiescent; if running, wait rather than interrupt. Production deployment is a separate approved operation.
+Run the offline smoke from TESTING on that exact image before production and again with the actual deployed configuration (matching voice and thread count). Use stock Raspberry Pi thermal management; do not modify firmware settings or impose an application temperature limit. Record temperature and frequency throttling during testing; ordinary firmware throttling is not a failure. A short smoke does not establish sustained whole-book performance. Keep limits low enough for the Pi's other services. Confirm old queue quiescent; if running, wait rather than interrupt. Production deployment is a separate approved operation.
 
 ## First migration from Silero
 
