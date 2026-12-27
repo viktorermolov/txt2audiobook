@@ -8,7 +8,7 @@ Prepare directories: `data/{books,audiobook,state,work,voices,config,library,bac
 
 ## Release artifact and verification
 
-Release after owner-approved merge and green main CI, explicitly dispatch Release on main. The workflow tests, builds Linux ARM64, publishes by digest (SBOM/provenance), tests exact image, signs using keyless cosign, and creates immutable version tags and a GitHub Release. Never use `latest` or rebuild a released version. Release notes record source commit and digest. The first GHCR package may be private initially; verify visibility and authorize public package visibility or configure secure access before production pull.
+After the code merge and green main CI, merge a separate owner-approved release PR updating `RELEASE` to match the app version. Successful main CI on that exact commit triggers Release; unrelated CI and failed/stale runs do not publish. Manual dispatch is available for an explicitly approved retry of the same release intent only. The workflow tests, builds Linux ARM64, publishes by digest (SBOM/provenance), tests exact image, signs using keyless cosign, and creates immutable version tags and a GitHub Release. Never use `latest` or rebuild a released version. Release notes record source commit and digest. The first GHCR package may be private initially; verify visibility and authorize public package visibility or configure secure access before production pull.
 
 ```sh
 # Values copied from the approved GitHub Release; not bare latest.
