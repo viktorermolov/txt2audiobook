@@ -10,7 +10,8 @@ ENV PYTHONUNBUFFERED=1 \
     TZ=Europe/Moscow \
     LANG=ru_RU.UTF-8 \
     LC_ALL=C.UTF-8 \
-    OMP_NUM_THREADS=3
+    OMP_NUM_THREADS=3 \
+    ORT_DISABLE_TELEMETRY=1
 
 # upgrade picks up Debian security fixes released after the pinned base.
 RUN export DEBIAN_FRONTEND=noninteractive \

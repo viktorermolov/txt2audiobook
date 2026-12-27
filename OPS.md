@@ -2,7 +2,7 @@
 
 ## Existing installation
 
-Docker Compose services: converter `audiobook`, local hardened Audiobookshelf 2.37.0 (`audiobookshelf`), optional `cloudflared` tunnel. No production hostnames or paths are stored in this public repo. The converter runs as UID/GID 1002 (override locally), read-only root, cap_drop ALL, no-new-privileges, single-file read-only config mount, private books/state/work/audiobook/library volumes; existing voice volume is retained for rollback. The converter scratch tmpfs is explicitly exec,nosuid,nodev because the pinned phonemizer copies its eSpeak library there and maps it with dlopen; no other mount or privilege is relaxed. Both ABS and converter must be able to write the library. Keep the ABS binding on loopback; do not expose unprotected ports. Provide private files with directories 0700 and files 0600.
+Docker Compose services: converter `audiobook`, local hardened Audiobookshelf 2.37.0 (`audiobookshelf`), optional `cloudflared` tunnel. No production hostnames or paths are stored in this public repo. The converter runs as UID/GID 1002 (override locally), read-only root, cap_drop ALL, no-new-privileges, single-file read-only config mount, private books/state/work/audiobook/library volumes; existing voice volume is retained for rollback. The converter scratch tmpfs is bounded at 512 MiB (including room for the full smoke test) and explicitly exec,nosuid,nodev because the pinned phonemizer copies its eSpeak library there and maps it with dlopen; no other mount or privilege is relaxed. Both ABS and converter must be able to write the library. Keep the ABS binding on loopback; do not expose unprotected ports. Provide private files with directories 0700 and files 0600.
 
 Prepare directories: `data/{books,audiobook,state,work,voices,config,library,backups,abs/config,abs/metadata,abs-admin,cloudflared}` with correct service ownership. Copy `config.example.yaml` to `data/config/config.yaml`, set owner Telegram bot token/user and ABS settings. Never print actual config, tokens, database or book text. `scripts/bootstrap_abs.py` configures a library-scoped non-admin API key using separate admin credentials; mount admin directory only for the explicit bootstrap command. Harden legacy permissions with the offline `scripts/harden_data.py` only following a backup and separate approval.
 
@@ -22,7 +22,7 @@ docker pull "$IMAGE@$DIGEST"
 test "$(docker image inspect -f '{{.Architecture}}' "$IMAGE@$DIGEST")" = arm64
 ```
 
-Run the offline smoke from TESTING on that exact image before production. Keep limits low enough for the Pi's other services. Confirm old queue quiescent; if running, wait rather than interrupt. Production deployment is a separate approved operation.
+Run the offline smoke from TESTING on that exact image before production and again with the actual deployed configuration (matching voice and thread count). Verify the container can read the host CPU thermal-zone type and temperature before Pi deployment; synthesis pauses above 75 °C between native chunks and stops at 80 °C (or after a two-minute unsuccessful cooldown), preserving cached audio. Allow the Pi to cool between tests and monitor temperature continuously; a short smoke does not establish sustained whole-book thermal behavior. Keep limits low enough for the Pi's other services. Confirm old queue quiescent; if running, wait rather than interrupt. Production deployment is a separate approved operation.
 
 ## First migration from Silero
 
@@ -32,7 +32,7 @@ Run the offline smoke from TESTING on that exact image before production. Keep l
 4. Update only converter to the exact approved digest: set `AUDIOBOOK_IMAGE=$IMAGE@$DIGEST` in deployment .env and use `image: ${AUDIOBOOK_IMAGE}`, remove converter `build:` only; preserve ABS and tunnel service definitions. `docker compose up -d --no-deps --no-build --pull never audiobook`. Compare ABS/tunnel container IDs/start times/image IDs to pre-update.
 5. Verify converter startup, correct model/voice, no restart loop, Telegram and folder ingestion readiness without sending public messages, and retained job counts. Check ABS existing library and local status. Only run a real live Telegram conversion when approved. Existing books and READY/DONE outputs remain unchanged, unfinished jobs would be replanned with new normalization rather than mixing audio caches.
 
-Rollback: stop only converter, restore the preserved config/compose/image pin, restart only converter and verify state. No schema change in 0.2.0; do not restore an older database unnecessarily (that would discard newer jobs). For later schema changes restore the matching pre-migration backup only after verifying and approving the rollback. No deletion of existing audio/library/work on rollback.
+Rollback: stop only converter, restore the preserved config/compose/image pin, restart only converter and verify state. No schema change in 0.2.x; do not restore an older database unnecessarily (that would discard newer jobs). For later schema changes restore the matching pre-migration backup only after verifying and approving the rollback. No deletion of existing audio/library/work on rollback.
 
 ## Audiobookshelf maintenance (separate approval)
 

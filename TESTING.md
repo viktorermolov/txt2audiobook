@@ -1,6 +1,6 @@
 # Testing
 
-Run on a clean checkout with the release image. GitHub CI uses the free standard public native ARM64 runner and no external credentials or live services.
+Run on a clean checkout with the release image. The real smoke defaults to three synthesis threads; pass `--threads N` to match the deployment explicitly. The 512 MiB converter /tmp accommodates its free-space guard, and real jobs continue to use disk-backed work. GitHub CI uses the free standard public native ARM64 runner and no external credentials or live services.
 
 ```sh
 docker buildx build --platform linux/arm64 --load -t txt2audiobook:test .

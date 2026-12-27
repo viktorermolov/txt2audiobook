@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import tempfile
+import time
 import wave
 from dataclasses import asdict, dataclass
 from hashlib import sha256
@@ -360,6 +361,51 @@ def _has_speakable(text: str) -> bool:
     return any(c.isalnum() for c in text)
 
 
+def _pi_cpu_temperature_sensor() -> Path | None:
+    """Use the kernel CPU thermal sensor, if exposed (no host privileges)."""
+    for zone in sorted(Path("/sys/class/thermal").glob("thermal_zone*")):
+        try:
+            if zone.joinpath("type").read_text().strip() in {"cpu-thermal", "cpu_thermal"}:
+                return zone / "temp"
+        except OSError:
+            continue
+    return None
+
+
+def _wait_for_cpu_cooling(sensor: Path | None,
+                          cancel_check: Callable[[], bool] | None) -> None:
+    """Pause at chunk boundaries; fail closed if a discovered sensor is unreadable."""
+    if sensor is None:
+        return
+    deadline = time.monotonic() + 120
+    cooling = False
+    while True:
+        if cancel_check and cancel_check():
+            raise SynthCancelled()
+        try:
+            milli = int(sensor.read_text().strip())
+            if not 0 < milli < 150_000:
+                raise ValueError("outside plausible range")
+        except (OSError, ValueError) as error:
+            raise SynthError("Датчик температуры процессора недоступен") from error
+        if milli >= 80_000:
+            raise SynthError(
+                "Температура процессора достигла 80 °C. Готовые фрагменты сохранены; "
+                "повторите задачу после охлаждения."
+            )
+        if milli <= (72_000 if cooling else 75_000):
+            return
+        if not cooling:
+            log.info("Пауза для охлаждения процессора (%.1f °C)", milli / 1000)
+            cooling = True
+        if time.monotonic() >= deadline:
+            raise SynthError(
+                "Процессор не охладился за две минуты. Готовые фрагменты сохранены; "
+                "повторите задачу позже."
+            )
+        time.sleep(2)
+
+
 class _TinyVanyaEngine:
     def __init__(self, model_path: Path, speaker: str, threads: int):
         # The shipped image has a read-only root filesystem. Recheck files at
@@ -430,6 +476,7 @@ def synthesize_plan(
         sentence_silence=sentence_silence,
     ))
     engine: _TinyVanyaEngine | None = None
+    temperature_sensor = _pi_cpu_temperature_sensor()
     paths = []
     tail_frames = int(sentence_silence * sample_rate)
     total = len(plan)
@@ -457,12 +504,14 @@ def synthesize_plan(
             _write_silence(out, seconds=0.3, rate=sample_rate)
         else:
             if engine is None:
+                _wait_for_cpu_cooling(temperature_sensor, cancel_check)
                 engine = _TinyVanyaEngine(model_path, speaker, threads)
             tmp = out.with_suffix(".wav.part")
             error: Exception | None = None
             for attempt in range(retries + 1):
                 if cancel_check and cancel_check():
                     raise SynthCancelled()
+                _wait_for_cpu_cooling(temperature_sensor, cancel_check)
                 try:
                     engine.synth_to_wav(text, tmp, sample_rate=sample_rate,
                                         speed=speed, pitch_shift=pitch_shift,
@@ -496,6 +545,9 @@ def synthesize_plan(
                     f"Фрагмент {chunk.index + 1} из {total} не озвучен. "
                     "Готовые фрагменты сохранены; повторите задачу."
                 ) from error
+            # Check only after the completed WAV is safely committed; a hot
+            # processor must not trigger synthesis retries or lose the chunk.
+            _wait_for_cpu_cooling(temperature_sensor, cancel_check)
         if progress_cb:
             progress_cb(n, total)
     return paths

@@ -1,5 +1,8 @@
 """Release-bundled ONNX graph and frontend metadata integrity."""
 import hashlib
+import os
+import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -26,6 +29,17 @@ class ModelIntegrityTests(unittest.TestCase):
         self.allowlist.stop()
         synth._MODEL_HASH_CACHE.clear()
         self.tmp.cleanup()
+
+    def test_app_disables_all_1ds_telemetry_before_native_import(self):
+        # A fresh process simulates import before ONNX Runtime initialization.
+        result = subprocess.run(
+            [sys.executable, "-c", "import app, os, sys; "
+             "assert 'onnxruntime' not in sys.modules; "
+             "assert os.environ['ORT_DISABLE_TELEMETRY'] == '1'"],
+            env={**os.environ, "ORT_DISABLE_TELEMETRY": "0"},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
 
     def test_both_artifacts_verified_before_use(self):
         self.assertEqual(self.graph, synth.ensure_voice(synth.MODEL_ID, "M1", self.models))
