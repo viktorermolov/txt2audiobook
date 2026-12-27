@@ -4,11 +4,11 @@ Run on a clean checkout with the release image. GitHub CI uses the free standard
 
 ```sh
 docker buildx build --platform linux/arm64 --load -t txt2audiobook:test .
-docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,size=512m \
+docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m \
   --user 1002:1002 --cap-drop ALL --security-opt no-new-privileges \
   -v "$PWD/tests:/app/tests:ro" txt2audiobook:test python -m unittest discover -s tests -v
 for voice in M1 F1; do
-  docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,size=512m \
+  docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m \
     --user 1002:1002 --cap-drop ALL --security-opt no-new-privileges \
     txt2audiobook:test python -m scripts.smoke_offline --speaker "$voice"
 done

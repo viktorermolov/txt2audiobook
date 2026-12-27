@@ -560,6 +560,23 @@ class WorkflowTests(unittest.TestCase):
             worker._assemble(job, self.cfg.paths.work / str(job.id), [], [], doc, "book")
         self.assertIsNone(assemble.call_args.kwargs["max_part_mib"])
 
+    def test_legacy_normalization_plan_reextracts_original_source(self):
+        from app.pipeline.synth import Chunk, save_plan
+        job, source = self.create_job()
+        source.write_text("Глава I\nЗдесь английские слова Hello, world. Встреча в 15:30.", encoding="utf-8")
+        job_dir = self.cfg.paths.work / str(job.id)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        (job_dir / "cleaned.txt").write_text("старый текст", encoding="utf-8")
+        (job_dir / "meta.json").write_text(json.dumps({"base_name": "old"}), encoding="utf-8")
+        save_plan([Chunk(0, 0, None, "старый текст")], job_dir / "plan.json")
+        worker, _ = self.make_worker()
+        doc, _ = worker._extract_clean(job, job_dir, 7)
+        plan = worker._plan(job, job_dir, doc)
+        self.assertIn("Hello, world", " ".join(chunk.text for chunk in plan))
+        self.assertIn("15:30", " ".join(chunk.text for chunk in plan))
+        self.assertNotIn("старый текст", " ".join(chunk.text for chunk in plan))
+        self.assertEqual(2, json.loads((job_dir / "meta.json").read_text())["normalization_version"])
+
     def test_successful_pipeline_only_sends_completion(self) -> None:
         job, source = self.create_job()
         source.write_text("Это достаточно длинный текст книги для проверки всех этапов обработки. " * 5)

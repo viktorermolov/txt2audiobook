@@ -481,8 +481,14 @@ def synthesize_plan(
                 except Exception as exc:
                     error = exc
                     # Do not print the book's text from third-party exceptions.
+                    kind = type(exc).__name__
+                    if isinstance(exc, OSError):
+                        if "failed to map segment" in str(exc).lower():
+                            kind += ": executable mapping unavailable"
+                        else:
+                            kind += f": errno={exc.errno}"
                     log.warning("Чанк %d: попытка %d/%d не удалась (%s)",
-                                chunk.index, attempt + 1, retries + 1, type(exc).__name__)
+                                chunk.index, attempt + 1, retries + 1, kind)
                 finally:
                     tmp.unlink(missing_ok=True)
             if error is not None:

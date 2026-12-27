@@ -25,12 +25,12 @@ jobs:
           docker buildx build --platform linux/arm64 --build-arg VERSION="$VERSION" --load -t txt2audiobook:ci .
       - name: Unit and offline integration checks
         run: |
-          docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,size=512m,mode=1777 \
+          docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777 \
             --user 1002:1002 --cap-drop ALL --security-opt no-new-privileges \
             -v "$PWD/tests:/app/tests:ro" txt2audiobook:ci python -m unittest discover -s tests -v
-          docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,size=512m,mode=1777 \
+          docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777 \
             --user 1002:1002 --cap-drop ALL --security-opt no-new-privileges \
             txt2audiobook:ci python -m scripts.smoke_offline --speaker M1
-          docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,size=512m,mode=1777 \
+          docker run --rm --network none --cpus 3 --memory 6g --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777 \
             --user 1002:1002 --cap-drop ALL --security-opt no-new-privileges \
             txt2audiobook:ci python -m scripts.smoke_offline --speaker F1

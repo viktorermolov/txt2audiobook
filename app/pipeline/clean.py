@@ -530,10 +530,20 @@ def _speak_digits(digits: str) -> str:
     return " ".join(_int_to_words(int(d)) for d in digits)
 
 
+def _english_numeric_context(match: re.Match) -> bool:
+    """Keep English decimal/date runs for the native bilingual frontend."""
+    before = match.string[max(0, match.start() - 48):match.start()]
+    after = match.string[match.end():match.end() + 48]
+    previous = re.search(r"([A-Za-zА-Яа-яЁё]+)\s*$", before)
+    following = re.match(r"\s*([A-Za-zА-Яа-яЁё]+)", after)
+    neighbor = previous or following
+    return bool(neighbor and re.fullmatch(r"[A-Za-z]+", neighbor.group(1)))
+
+
 def _expand_numbers(text: str) -> str:
     text = _THOUSANDS_RE.sub(lambda m: m.group(1) + re.sub(r"\D", "", m.group(2)), text)
-    text = _DATE_RE.sub(_date_to_words, text)
-    text = _DECIMAL_RE.sub(lambda m: _decimal_to_words(m.group(1), m.group(2)), text)
+    text = _DATE_RE.sub(lambda m: m.group(0) if _english_numeric_context(m) else _date_to_words(m), text)
+    text = _DECIMAL_RE.sub(lambda m: m.group(0) if _english_numeric_context(m) else _decimal_to_words(m.group(1), m.group(2)), text)
     text = _DECADE_RE.sub(lambda m: _ordinal_to_words(int(m.group(1)), "ые"), text)
     text = _ORDINAL_RE.sub(
         lambda m: _ordinal_to_words(int(m.group(1)), m.group(2)), text
