@@ -38,6 +38,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models", type=Path, help="Development-only directory containing both pinned ONNX files and JSON metadata")
     parser.add_argument("--speaker", choices=["M1", "F1"], default="M1")
+    parser.add_argument("--threads", type=int, choices=range(1, 5), default=3)
     args = parser.parse_args()
     if args.models:
         from app.pipeline import synth
@@ -46,7 +47,7 @@ def main() -> None:
         root = Path(temporary)
         cfg = AppConfig.model_validate({
             "telegram": {"bot_token": "offline-test", "allowed_user_id": 1},
-            "tts": {"threads": 2, "speaker": args.speaker},
+            "tts": {"threads": args.threads, "speaker": args.speaker},
             "paths": {**{key: root / key for key in ("books", "audiobook", "state", "work", "voices")}},
             "audiobookshelf": {"library_path": root / "library"},
         })
@@ -109,7 +110,7 @@ def main() -> None:
             raise AssertionError("Параметры аудио изменились")
         print(json.dumps({"result": "ok", "files": len(job.outputs), "chapters": 2,
                           "duration": float(info["format"]["duration"]),
-                          "chunks": quality["chunks"], "silenced": quality["silenced"],
+                          "chunks": quality["chunks"], "silenced": quality["silenced"], "threads": args.threads,
                           "wall_seconds": round(time.monotonic() - started, 3),
                           "max_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}))
 

@@ -16,7 +16,7 @@ services:
       # The pinned phonemizer copies its verified eSpeak shared library into
       # a temporary directory and dlopen()s it. Keep root read-only and tmpfs
       # nosuid/nodev, but permit executable mappings only on this scratch FS.
-      - /tmp:size=268435456,mode=1777,exec,nosuid,nodev
+      - /tmp:size=536870912,mode=1777,exec,nosuid,nodev
     environment:
       AUDIOBOOK_CONFIG: /data/config/config.yaml
       TZ: Europe/Moscow
