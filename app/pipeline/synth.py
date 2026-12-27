@@ -388,9 +388,9 @@ def _wait_for_cpu_cooling(sensor: Path | None,
                 raise ValueError("outside plausible range")
         except (OSError, ValueError) as error:
             raise SynthError("Датчик температуры процессора недоступен") from error
-        if milli >= 80_000:
+        if milli >= 84_000:
             raise SynthError(
-                "Температура процессора достигла 80 °C. Готовые фрагменты сохранены; "
+                "Температура процессора достигла 84 °C. Готовые фрагменты сохранены; "
                 "повторите задачу после охлаждения."
             )
         if milli <= (72_000 if cooling else 75_000):

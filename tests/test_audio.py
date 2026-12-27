@@ -94,7 +94,7 @@ class AudioTests(unittest.TestCase):
 
     def test_thermal_cooling_hysteresis(self):
         sensor = self.root / "temp"
-        sensor.write_text("76000")
+        sensor.write_text("82000")
         readings = iter(["75000", "71000"])
         with patch.object(synth.time, "sleep", side_effect=lambda _: sensor.write_text(next(readings))) as pause:
             synth._wait_for_cpu_cooling(sensor, None)
@@ -106,10 +106,10 @@ class AudioTests(unittest.TestCase):
         original = FakeEngine.synth_to_wav
         def hot(engine, *args, **kwargs):
             original(engine, *args, **kwargs)
-            sensor.write_text("80000")
+            sensor.write_text("84000")
         with patch.object(synth, "_pi_cpu_temperature_sensor", return_value=sensor), \
              patch.object(FakeEngine, "synth_to_wav", hot):
-            with self.assertRaisesRegex(synth.SynthError, "80 °C"):
+            with self.assertRaisesRegex(synth.SynthError, "84 °C"):
                 self.synthesize()
         self.assertEqual(1, len(FakeEngine.calls))
         self.assertTrue((self.audio / "chunk_00000.wav").exists())
