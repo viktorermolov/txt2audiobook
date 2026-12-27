@@ -1,4 +1,10 @@
-# AGENTS.md
+# Txt2Audiobook development
 
-The canonical engineering guide for this repository is [`CLAUDE.md`](CLAUDE.md).
-Read and follow it; this file intentionally does not duplicate it.
+Read [SPEC.md](SPEC.md) for project behavior and [TESTING.md](TESTING.md) for verification. Read [OPS.md](OPS.md) before deployment or infrastructure work. README is the short public project description. Keep these documents aligned with code and actual behavior in the same PR; do not duplicate policies between them. Write code, PRs and technical documentation in English; bot-facing text remains Russian.
+
+- Use a topic branch and pull request, never push straight to main. Independently review the exact PR head in a clean session and require green CI (`test`). Request owner approval before merging into main. Configure the repository to remove merged head branches and protect main against direct pushes, deletion and non-fast-forward updates; do not bypass failing checks.
+- Preserve the one-book-at-a-time pipeline, source files, SQLite state, restart-safe chunks, chapter marks and atomic publication. Do not silently omit readable prose or publish an incomplete audiobook. Keep source and cached audio private.
+- Model weights, frontend and licenses must be pinned and verified together. Do not fetch models/code on the running Pi. No cloud TTS, new services or paid usage without owner approval.
+- A user-visible feature or compatibility change increments the minor version while below 1.0; fixes increment the patch version. Update `app/__init__.py` and SPEC for a release. After owner-approved merge and green main CI, explicitly authorize the manual Release workflow; it builds, tests, signs and publishes immutable versioned ARM64 images and a GitHub Release. No release on ordinary branch pushes.
+- Production is updated from the verified release via the approved Pi administrator and [OPS.md](OPS.md), never by rebuilding on the Pi. Merge approval does not authorize a release or deployment. Test the real artifact before switching, preserve the old image/config/database and existing Audiobookshelf/tunnel. Keep the site/library access private.
+- Never commit private hostnames, deployment paths, credentials, account details or real book files. Keep local configuration out of this public repository. No live Telegram/ABS operations or data deletion without authorization.

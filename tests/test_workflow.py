@@ -239,10 +239,10 @@ class WorkflowTests(unittest.TestCase):
 
         path = self.root / "metadata.opf"
         write_opf(path, {"title": "Книга", "author": "Автор", "source_name": "b.fb2",
-                         "series": "Цикл", "series_index": "2"}, "eugene")
+                         "series": "Цикл", "series_index": "2", "narrator": "TinyVanya M1"})
         raw = path.read_text(encoding="utf-8")
         self.assertIn("<dc:creator>Автор</dc:creator>", raw)
-        self.assertIn('opf:role="nrt">Silero eugene<', raw)
+        self.assertIn('opf:role="nrt">TinyVanya M1<', raw)
         self.assertNotIn(" role=", raw)
         root = ET.parse(path).getroot()
         self.assertEqual("{http://www.idpf.org/2007/opf}package", root.tag)
@@ -559,6 +559,23 @@ class WorkflowTests(unittest.TestCase):
         with patch("app.worker.assemble", return_value=[]) as assemble:
             worker._assemble(job, self.cfg.paths.work / str(job.id), [], [], doc, "book")
         self.assertIsNone(assemble.call_args.kwargs["max_part_mib"])
+
+    def test_legacy_normalization_plan_reextracts_original_source(self):
+        from app.pipeline.synth import Chunk, save_plan
+        job, source = self.create_job()
+        source.write_text("Глава I\nЗдесь английские слова Hello, world. Встреча в 15:30.", encoding="utf-8")
+        job_dir = self.cfg.paths.work / str(job.id)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        (job_dir / "cleaned.txt").write_text("старый текст", encoding="utf-8")
+        (job_dir / "meta.json").write_text(json.dumps({"base_name": "old"}), encoding="utf-8")
+        save_plan([Chunk(0, 0, None, "старый текст")], job_dir / "plan.json")
+        worker, _ = self.make_worker()
+        doc, _ = worker._extract_clean(job, job_dir, 7)
+        plan = worker._plan(job, job_dir, doc)
+        self.assertIn("Hello, world", " ".join(chunk.text for chunk in plan))
+        self.assertIn("15:30", " ".join(chunk.text for chunk in plan))
+        self.assertNotIn("старый текст", " ".join(chunk.text for chunk in plan))
+        self.assertEqual(2, json.loads((job_dir / "meta.json").read_text())["normalization_version"])
 
     def test_successful_pipeline_only_sends_completion(self) -> None:
         job, source = self.create_job()

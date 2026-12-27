@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import subprocess
 import wave
 from dataclasses import dataclass
@@ -109,6 +111,7 @@ def _build_ffmeta(
     if with_chapters:
         # Group consecutive chunks by chapter_index into chapter spans.
         t_ms = 0
+        elapsed = 0.0
         spans: list[tuple[int, int, str]] = []  # (start_ms, end_ms, title)
         cur_chapter = None
         cur_start = 0
@@ -123,7 +126,8 @@ def _build_ffmeta(
                 cur_title = (chapter_titles or {}).get(
                     ci, info.chunk.chapter_title or f"Глава {len(spans) + 1}"
                 )
-            t_ms += int(round(info.duration * 1000))
+            elapsed += info.duration
+            t_ms = int(round(elapsed * 1000))
         if cur_chapter is not None:
             spans.append((cur_start, t_ms, cur_title))
 
@@ -272,6 +276,27 @@ def _cover_muxes(cover_path: Path, work_dir: Path) -> bool:
         probe.unlink(missing_ok=True)
 
 
+def _verify_m4b(path: Path, *, sample_rate: int, duration: float, chapters: int) -> None:
+    """Reject incomplete/wrong-format results before replacing a valid final."""
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_format", "-show_streams",
+             "-show_chapters", "-of", "json", str(path)],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        info = json.loads(probe.stdout)
+        audio = [stream for stream in info["streams"] if stream["codec_type"] == "audio"]
+        actual = float(info["format"]["duration"])
+        if (len(audio) != 1 or audio[0]["codec_name"] != "aac"
+                or audio[0]["channels"] != 1 or int(audio[0]["sample_rate"]) != sample_rate
+                or not math.isfinite(actual) or actual <= 0
+                or abs(actual - duration) > max(2.0, duration * 0.005)
+                or len(info.get("chapters", [])) != chapters):
+            raise ValueError("invalid output")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+        raise AssembleError("Готовый M4B не прошёл проверку формата, длительности или глав") from error
+
+
 def assemble(
     plan: list[Chunk],
     wav_paths: list[Path],
@@ -281,7 +306,7 @@ def assemble(
     title: str | None,
     author: str | None,
     bitrate: str = "64k",
-    sample_rate: int = 48000,
+    sample_rate: int = 24000,
     max_part_mib: int | None = None,
     tempo: float = 1.0,
     work_dir: Path,
@@ -346,6 +371,9 @@ def assemble(
                     bitrate, sample_rate, with_chapters, work_dir, tempo, cancel_check,
                     cover_path=cover_path,
                 )
+                expected_chapters = len({i.chunk.chapter_index for i in part}) if with_chapters else 0
+                _verify_m4b(tmp_path, sample_rate=sample_rate,
+                            duration=sum(i.duration for i in part), chapters=expected_chapters)
                 if cancel_check and cancel_check():
                     raise AssembleCancelled()
                 replace_and_fsync(tmp_path, out_path)

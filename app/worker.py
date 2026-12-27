@@ -26,7 +26,7 @@ from .pipeline.cover import extract_cover
 from .log import get_logger
 from .notify import Notifier
 from .pipeline.assemble import AssembleCancelled, AssembleError, assemble
-from .pipeline.clean import clean_document
+from .pipeline.clean import NORMALIZATION_VERSION, clean_document
 from .pipeline.extract import extract
 from .pipeline.synth import (
     SynthCancelled,
@@ -257,6 +257,8 @@ class Worker:
         if cleaned_path.exists() and plan_path.exists() and meta_path.exists():
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if meta.get("normalization_version") != NORMALIZATION_VERSION:
+                    raise ValueError("legacy normalization plan")
                 load_plan(plan_path)  # validate, used later by _plan
                 doc = _doc_from_cleaned(cleaned_path, plan_path, meta)
                 return doc, meta["base_name"]
@@ -267,6 +269,7 @@ class Worker:
                 )
                 plan_path.unlink(missing_ok=True)
 
+        plan_path.unlink(missing_ok=True)
         self.store.set_stage(job.id, Stage.EXTRACTING)
         self._guard_cancel(job.id)
         doc = extract(Path(job.source_path))
@@ -290,7 +293,8 @@ class Worker:
         temporary.write_text(doc.full_text, encoding="utf-8")
         temporary.replace(cleaned_path)
         write_json(meta_path, {"title": title, "author": author, "base_name": base_name,
-                              "source_name": job.source_name, "series": doc.series,
+                              "source_name": job.source_name, "normalization_version": NORMALIZATION_VERSION,
+                              "series": doc.series,
                               "series_index": doc.series_index})
         return doc, base_name
 
@@ -308,7 +312,7 @@ class Worker:
     def _synth(self, job, job_dir: Path, plan, chat: int):
         self.store.set_stage(job.id, Stage.SYNTHESIZING)
         self._guard_cancel(job.id)
-        model_path = ensure_voice(self.cfg.tts.model, self.cfg.paths.voices)
+        model_path = ensure_voice(self.cfg.tts.model, self.cfg.tts.speaker)
         audio_dir = job_dir / "audio"
 
         total = len(plan)
@@ -317,28 +321,26 @@ class Worker:
         def progress(done: int, tot: int) -> None:
             self.store.set_progress(job.id, done / max(tot, 1))
 
-        silenced: list[int] = []
         wavs = synthesize_plan(
             plan, model_path, audio_dir,
             speaker=self.cfg.tts.speaker,
             sample_rate=self.cfg.tts.sample_rate,
-            put_accent=self.cfg.tts.put_accent,
-            put_yo=self.cfg.tts.put_yo,
+            speed=self.cfg.tts.speed,
+            pitch_shift=self.cfg.tts.pitch_shift,
+            pitch_range=self.cfg.tts.pitch_range,
             sentence_silence=self.cfg.tts.sentence_silence,
             threads=self.cfg.tts.threads,
             retries=self.cfg.processing.synth_retries,
-            silenced_out=silenced,
             cancel_check=lambda: self._cancel_check(job.id),
             progress_cb=progress,
         )
-        if silenced:
-            # One-off heads-up (not a recurring update): some fragments could
-            # not be voiced and were replaced with short silence.
-            self.notifier.notify(
-                f"⚠️ #{job.id}: {len(silenced)} из {total} фрагментов не удалось "
-                "озвучить — заменены короткой тишиной.", chat,
-            )
-        write_json(job_dir / "quality.json", {"chunks": total, "silenced": silenced})
+        # Persist narrator with this book, rather than the current global config.
+        meta_path = job_dir / "meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["narrator"] = f"TinyVanya {self.cfg.tts.speaker}"
+        write_json(meta_path, meta)
+        write_json(job_dir / "quality.json", {"chunks": total, "silenced": [],
+                  "engine": self.cfg.tts.model, "voice": self.cfg.tts.speaker})
         return wavs
 
     def _assemble(self, job, job_dir: Path, plan, wavs, doc, base_name):

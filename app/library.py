@@ -34,7 +34,7 @@ def book_relative_path(meta: dict, content_hash: str, job_id: int | None = None)
     return Path(author, safe_filename(series), folder) if series else Path(author, folder)
 
 
-def write_opf(path: Path, meta: dict, speaker: str) -> None:
+def write_opf(path: Path, meta: dict) -> None:
     opf = "http://www.idpf.org/2007/opf"
     dc = "http://purl.org/dc/elements/1.1/"
     # An explicit "opf" prefix: ABS reads creators only via "opf:role" (an
@@ -50,7 +50,7 @@ def write_opf(path: Path, meta: dict, speaker: str) -> None:
     ET.SubElement(metadata, f"{{{dc}}}title").text = meta.get("title") or Path(meta["source_name"]).stem
     ET.SubElement(metadata, f"{{{dc}}}creator").text = meta.get("author") or "Неизвестный автор"
     ET.SubElement(metadata, f"{{{dc}}}language").text = "ru"
-    ET.SubElement(metadata, f"{{{dc}}}creator", {role: "nrt"}).text = f"Silero {speaker}"
+    ET.SubElement(metadata, f"{{{dc}}}creator", {role: "nrt"}).text = meta.get("narrator") or "Silero"
     if meta.get("series"):
         ET.SubElement(metadata, f"{{{opf}}}meta", name="calibre:series", content=meta["series"])
         if meta.get("series_index"):
@@ -117,7 +117,7 @@ class LibraryPublisher:
                     files.append({"name": name, "size": target.stat().st_size, "sha256": _file_hash(target)})
                 if not files:
                     raise PublicationError("Нет готовых файлов для публикации")
-                write_opf(staging / "metadata.opf", meta, self.cfg.tts.speaker)
+                write_opf(staging / "metadata.opf", meta)
                 artwork = {}
                 cover = self.cfg.paths.work / str(job.id) / "cover.jpg"
                 try:

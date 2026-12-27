@@ -1,4 +1,4 @@
-"""Real Silero/ffmpeg smoke test with temporary state and no external services."""
+"""Real TinyVanya/ffmpeg smoke test with temporary state and no external services."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import time
+import resource
 from pathlib import Path
 
 from ebooklib import epub
@@ -34,18 +36,22 @@ class LocalPublisher:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--voices", type=Path, required=True)
+    parser.add_argument("--models", type=Path, help="Development-only directory containing both pinned ONNX files and JSON metadata")
+    parser.add_argument("--speaker", choices=["M1", "F1"], default="M1")
     args = parser.parse_args()
+    if args.models:
+        from app.pipeline import synth
+        synth.MODEL_DIR = args.models
     with tempfile.TemporaryDirectory(prefix="audiobook-smoke-") as temporary:
         root = Path(temporary)
         cfg = AppConfig.model_validate({
             "telegram": {"bot_token": "offline-test", "allowed_user_id": 1},
-            "tts": {"threads": 2},
-            "paths": {**{key: root / key for key in ("books", "audiobook", "state", "work")},
-                      "voices": args.voices},
+            "tts": {"threads": 2, "speaker": args.speaker},
+            "paths": {**{key: root / key for key in ("books", "audiobook", "state", "work", "voices")}},
             "audiobookshelf": {"library_path": root / "library"},
         })
         cfg.ensure_dirs()
+        started = time.monotonic()
         book = epub.EpubBook()
         book.set_identifier("offline-quality-smoke")
         book.set_title("Проверка качества")
@@ -56,7 +62,15 @@ def main() -> None:
         main_chapter = epub.EpubHtml(title="Основной раздел", file_name="main.xhtml", lang="ru")
         main_chapter.content = (
             "<p>Это <em>не</em>правда. Длина пять сантиметров.</p>"
-            "<p>Дата: 12.05.2024. Он пришёл к 5-му дому. Длина 5 см.</p>"
+            "<p>Дата: 12.05.2024. Он пришёл к 5-му дому. Длина 5 см. В XIX веке. Встреча в 15:30. Он сказал Hello, world!</p>"
+            "<p>Когда ветер утих, путник поднялся по лестнице, осторожно открыл старый замок, "
+            "посмотрел на часы, заметил свет в дальнем окне, вспомнил разговор с другом, "
+            "который обещал вернуться до заката, подумал о дороге через лес, где ещё лежал снег, "
+            "оставил записку на столе, погасил свечу и тихо вышел на крыльцо, "
+            "чтобы убедиться, что за воротами никого нет, прежде чем продолжить путь к реке "
+            "по знакомой с детства тропе, пока синеватые сумерки постепенно сменяли золотистый вечер, "
+            "а вдали, над городом, зажигались первые фонари и едва слышался звон трамвая, "
+            "который возвращался в депо после долгого дня, и он улыбнулся, потому что наконец был дома.</p>"
         )
         for item in (short, main_chapter, epub.EpubNcx(), epub.EpubNav()):
             book.add_item(item)
@@ -81,7 +95,7 @@ def main() -> None:
         if "Не уходи." not in spoken or "неправда" not in spoken:
             raise AssertionError("Текст EPUB потерян или изменён")
         quality = json.loads((work / "quality.json").read_text())
-        if quality["silenced"]:
+        if quality["silenced"] or quality["voice"] != args.speaker:
             raise AssertionError("Тестовая речь содержит пропуски")
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_format", "-show_chapters", "-show_streams",
@@ -89,13 +103,15 @@ def main() -> None:
         )
         info = json.loads(probe.stdout)
         audio = next(stream for stream in info["streams"] if stream["codec_type"] == "audio")
-        if len(info["chapters"]) != 2 or float(info["format"]["duration"]) <= 5:
+        if len(info["chapters"]) != 2 or float(info["format"]["duration"]) <= 32:
             raise AssertionError("Главы или длительность M4B неверны")
-        if audio["codec_name"] != "aac" or audio["channels"] != 1 or int(audio["sample_rate"]) != 48000:
+        if audio["codec_name"] != "aac" or audio["channels"] != 1 or int(audio["sample_rate"]) != 24000:
             raise AssertionError("Параметры аудио изменились")
         print(json.dumps({"result": "ok", "files": len(job.outputs), "chapters": 2,
                           "duration": float(info["format"]["duration"]),
-                          "chunks": quality["chunks"], "silenced": quality["silenced"]}))
+                          "chunks": quality["chunks"], "silenced": quality["silenced"],
+                          "wall_seconds": round(time.monotonic() - started, 3),
+                          "max_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}))
 
 
 if __name__ == "__main__":

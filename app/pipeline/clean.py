@@ -8,8 +8,8 @@ Responsibilities (quality-critical):
   * Abbreviation handling: expand a high-confidence set into spoken words
     (и т. д. → и так далее) and protect the rest (initials, ул., д.) so
     sentence splitting does not fire on their periods.
-  * Number expansion to words via num2words (ru), with thousands separators,
-    simple decimals, and common ordinal suffixes.
+  * Targeted Russian dates, units and ordinal/Roman forms; preserve ordinary
+    numbers, clocks and Latin words for the native TinyVanya frontend.
   * Sentence splitting that respects abbreviations, initials, and closing
     quotes/brackets after terminal punctuation.
 
@@ -27,6 +27,7 @@ from ..log import get_logger
 from .types import Chapter, Document
 
 log = get_logger("clean")
+NORMALIZATION_VERSION = 2
 
 _SENTINEL = ""  # stands in for a protected period during splitting
 
@@ -36,7 +37,7 @@ _SENTINEL = ""  # stands in for a protected period during splitting
 
 _NBSP = "   "
 _SOFT_HYPHEN = "­"
-# Ligature punctuation is outside Silero's symbols and was silently dropped,
+# Ligature punctuation is normalized into ordinary marks,
 # losing both the intonation and the sentence break ("Что⁈ Мы уходим").
 _PUNCT_LIGATURES = str.maketrans({"⁈": "?!", "⁉": "!?", "‼": "!!", "⁇": "??"})
 
@@ -173,7 +174,7 @@ def _sentence_period(match: re.Match) -> str:
     """"." when the abbreviation's period also ends the sentence, else "".
 
     An expanded abbreviation consumes its period; re-adding it mid-sentence
-    ("в 1905 г. он родился") would make Silero pause with falling intonation.
+    ("в 1905 г. он родился") would create a false sentence boundary.
     """
     rest = match.string[match.end():].lstrip(" \t")
     # «Он умер в 1945 г.» Все молчали. — the sentence ends inside the quote.
@@ -254,7 +255,7 @@ def _expand_abbreviations(text: str) -> str:
         + _sentence_period(m), text,
     )
     text = _PERCENT_RE.sub(
-        lambda m: f"{m.group(1)} {_unit_form(m.group(1), 'процент', 'процента', 'процентов')}",
+        lambda m: m.group(0) if _english_numeric_context(m) else f"{m.group(1)} {_unit_form(m.group(1), 'процент', 'процента', 'процентов')}",
         text,
     )
     text = _NUMBER_SIGN_RE.sub(lambda m: "номера " if len(m.group(1)) > 1 else "номер ", text)
@@ -269,13 +270,22 @@ def _expand_abbreviations(text: str) -> str:
 # Roman numerals & Latin transliteration
 # ---------------------------------------------------------------------
 
-# Strict roman numeral (1..3999). Single letters are converted only for
-# I/V/X — a lone C, D, L or M is more likely an initial or unit than a numeral.
+# Roman numerals are ambiguous in mixed prose (I, DI, MIX, X).
+# Expand only when there is strong contextual evidence.
 _ROMAN_TOKEN_RE = re.compile(r"\b[IVXLCDM]{1,15}\b")
 _ROMAN_VALID_RE = re.compile(
     r"^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$"
 )
 _ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+_ROMAN_HEADING = re.compile(r"\b(глава|часть|книга|том|раздел|акт|сцена|параграф)\s+$", re.I)
+_ROMAN_MONARCH = re.compile(r"\b(п[её]тр|николай|александр|иван|павел|генрих|карл|"
+                           r"людовик|филипп|эдвард|георг|фридрих|вильгельм|"
+                           r"екатерина|елизавета|анна|виктория|мария)\s+$", re.I)
+_CENTURY_AFTER_RE = re.compile(r"\s+(век|века|веке|веку|веком|веков|веках)\b", re.I)
+_CENTURY_SUFFIX = {
+    "век": "й", "века": "го", "веке": "м", "веку": "му", "веком": "ым",
+    "веков": "х", "веках": "х",
+}
 
 
 def _roman_to_int(s: str) -> int:
@@ -289,68 +299,32 @@ def _roman_to_int(s: str) -> int:
 
 
 def _expand_roman(text: str) -> str:
-    """Replace roman numerals with arabic digits (later expanded to words).
-    Russian books use them for chapters and monarchs (Глава XIV, Пётр I);
-    Silero cannot voice Latin letters, so without this they vanish."""
-
     def repl(m: re.Match) -> str:
-        tok = m.group(0)
-        if not _ROMAN_VALID_RE.match(tok):
-            return tok
-        if len(tok) == 1 and tok not in ("I", "V", "X"):
-            return tok
-        value = _roman_to_int(tok)
-        # Centuries are ordinal: "XIX века" -> "19-го века" -> "девятнадцатого".
-        century = _CENTURY_AFTER_RE.match(m.string, m.end())
+        token = m.group(0)
+        if not _ROMAN_VALID_RE.fullmatch(token):
+            return token
+        value = _roman_to_int(token)
+        century = _CENTURY_AFTER_RE.match(text, m.end())
         if century:
-            return f"{value}-{_CENTURY_SUFFIX[century.group(1).lower()]}"
-        return str(value)
+            return _ordinal_to_words(value, _CENTURY_SUFFIX[century.group(1).lower()])
+        before = text[max(0, m.start() - 40):m.start()]
+        heading = _ROMAN_HEADING.search(before)
+        if heading:
+            suffix = "я" if heading.group(1).lower() in {"глава", "часть", "книга", "сцена"} else "й"
+            return _ordinal_to_words(value, suffix)
+        monarch = _ROMAN_MONARCH.search(before)
+        if monarch:
+            suffix = "я" if monarch.group(1).lower() in {"екатерина", "елизавета", "анна", "виктория", "мария"} else "й"
+            return _ordinal_to_words(value, suffix)
+        after = text[m.end():m.end() + 40]
+        # Bounded context avoids quadratic scanning across long OCR runs.
+        whole_start = ("\n" in before or m.start() <= 40) and not before.rsplit("\n", 1)[-1].strip()
+        whole_end = ("\n" in after or len(text) - m.end() <= 40) and not after.split("\n", 1)[0].strip().rstrip(".:")
+        if whole_start and whole_end and token != "I":
+            return _ordinal_to_words(value, "й")
+        return token
 
     return _ROMAN_TOKEN_RE.sub(repl, text)
-
-
-_CENTURY_AFTER_RE = re.compile(r"\s+(век|века|веке|веку|веком|веков|веках)\b", re.I)
-_CENTURY_SUFFIX = {
-    "век": "й", "века": "го", "веке": "м", "веку": "му", "веком": "ым",
-    "веков": "х", "веках": "х",
-}
-
-
-# Digraph-aware Latin→Cyrillic transliteration. Silero's symbol table has no
-# Latin letters, so untransliterated words are silently dropped from speech —
-# a rough phonetic rendering is far better than a hole in the sentence.
-_TRANSLIT_DIGRAPHS = [
-    ("sch", "ш"), ("sh", "ш"), ("ch", "ч"), ("ph", "ф"), ("th", "т"),
-    ("zh", "ж"), ("kh", "х"), ("qu", "кв"), ("ck", "к"),
-    ("ya", "я"), ("yu", "ю"), ("yo", "йо"), ("ja", "я"), ("ju", "ю"),
-]
-_TRANSLIT_SINGLE = {
-    "a": "а", "b": "б", "c": "к", "d": "д", "e": "е", "f": "ф", "g": "г",
-    "h": "х", "i": "и", "j": "дж", "k": "к", "l": "л", "m": "м", "n": "н",
-    "o": "о", "p": "п", "q": "к", "r": "р", "s": "с", "t": "т", "u": "у",
-    "v": "в", "w": "в", "x": "кс", "y": "и", "z": "з",
-}
-_LATIN_RUN_RE = re.compile(r"[A-Za-z]+")
-
-
-def _transliterate_word(word: str) -> str:
-    s = word.lower()
-    out: list[str] = []
-    i = 0
-    while i < len(s):
-        for di, (lat, cyr) in enumerate(_TRANSLIT_DIGRAPHS):
-            if s.startswith(lat, i):
-                out.append(cyr)
-                i += len(lat)
-                break
-        else:
-            out.append(_TRANSLIT_SINGLE.get(s[i], s[i]))
-            i += 1
-    return "".join(out)
-
-
-def _transliterate_latin(text: str) -> str:
-    return _LATIN_RUN_RE.sub(lambda m: _transliterate_word(m.group(0)), text)
 
 
 # OCR and pirated TXT often mix look-alike Latin letters into Russian words
@@ -375,10 +349,10 @@ _THOUSANDS_RE = re.compile(r"(?<![\d.,])(\d{1,3})((?:[   ]\d{3})+)(?!\d)")
 _DECIMAL_RE = re.compile(r"(?<![\w.])(\d+)[.,](\d+)(?!\w|\.[\w])")
 # ordinal like 5-й, 2-го, 21-я, 3-е, 10-м, 7-х, 1-ый, 90-ые
 _ORDINAL_RE = re.compile(
-    r"\b(\d+)-(ого|ому|ую|ым|ых|ые|ый|ий|ая|ое|ее|го|му|ой|й|м|х|я|е|ю)\b"
+    r"\b(\d{1,12})-(ого|ому|ую|ым|ых|ые|ый|ий|ая|ое|ее|го|му|ой|й|м|х|я|е|ю)\b"
 )
 # "90-е годы" is plural ("девяностые"), not the neuter singular "девяностое".
-_DECADE_RE = re.compile(r"\b(\d+)-е(?=\s+год)")
+_DECADE_RE = re.compile(r"\b(\d{1,12})-е(?=\s+год)")
 # Grams: 1–3 digits (four digits are years) followed by a lowercase word.
 _GRAM_RE = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d+)?)\s*г\.?(?=\s+[а-яё])")
 _PERCENT_RE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*%")
@@ -448,7 +422,7 @@ def _unit_form(value: str, one: str, few: str, many: str) -> str:
     fractional values take the "few" form (2,5 грамма)."""
     if "." in value or "," in value:
         return few
-    n = int(value)
+    n = int(value[-2:])
     last_two = n % 100
     last = n % 10
     if last == 1 and last_two != 11:
@@ -541,6 +515,8 @@ def _date_to_words(match: re.Match) -> str:
 
 
 def _decimal_to_words(int_part: str, frac_part: str) -> str:
+    if len(int_part) > 12 or len(frac_part) > 12:
+        return _speak_digits(int_part) + " запятая " + _speak_digits(frac_part)
     whole = _int_to_words(int(int_part))
     frac = _int_to_words(int(frac_part))
     denom = _FRAC_NAMES.get(len(frac_part), "")
@@ -550,15 +526,31 @@ def _decimal_to_words(int_part: str, frac_part: str) -> str:
     return f"{whole} запятая {frac}"
 
 
+def _speak_digits(digits: str) -> str:
+    return " ".join(_int_to_words(int(d)) for d in digits)
+
+
+def _english_numeric_context(match: re.Match) -> bool:
+    """Keep English decimal/date runs for the native bilingual frontend."""
+    before = match.string[max(0, match.start() - 48):match.start()]
+    after = match.string[match.end():match.end() + 48]
+    previous = re.search(r'([A-Za-zА-Яа-яЁё]+)[\s:,(«“"—–-]*$', before)
+    following = re.match(r'[\s,:;)»”"—–-]*([A-Za-zА-Яа-яЁё]+)', after)
+    neighbor = previous or following
+    return bool(neighbor and re.fullmatch(r"[A-Za-z]+", neighbor.group(1)))
+
+
 def _expand_numbers(text: str) -> str:
     text = _THOUSANDS_RE.sub(lambda m: m.group(1) + re.sub(r"\D", "", m.group(2)), text)
-    text = _DATE_RE.sub(_date_to_words, text)
-    text = _DECIMAL_RE.sub(lambda m: _decimal_to_words(m.group(1), m.group(2)), text)
+    text = _DATE_RE.sub(lambda m: m.group(0) if _english_numeric_context(m) else _date_to_words(m), text)
+    text = _DECIMAL_RE.sub(lambda m: m.group(0) if _english_numeric_context(m) else _decimal_to_words(m.group(1), m.group(2)), text)
     text = _DECADE_RE.sub(lambda m: _ordinal_to_words(int(m.group(1)), "ые"), text)
     text = _ORDINAL_RE.sub(
         lambda m: _ordinal_to_words(int(m.group(1)), m.group(2)), text
     )
-    text = _INTEGER_RE.sub(lambda m: _int_to_words(int(m.group(0))), text)
+    # TinyVanya normalizes ordinary numbers, time and English terms itself.
+    # Pathological huge number tokens must not exceed Python int limits.
+    text = re.sub(r"(?<!\d)\d{16,}(?!\d)", lambda m: _speak_digits(m.group(0)), text)
     return text
 
 
@@ -599,7 +591,7 @@ def split_sentences(text: str) -> list[str]:
         piece = piece.replace(_SENTINEL, ".").strip()
         if piece:
             # Lines without final punctuation (headings, verse, epigraphs) are
-            # later joined with a space; without a mark Silero runs them into
+            # later joined with a space; without a mark the engine runs them into
             # the next sentence with no pause ("Часть вторая Было утро").
             if piece[-1].isalnum():
                 piece += "."
@@ -611,21 +603,22 @@ def split_sentences(text: str) -> list[str]:
 # Public API
 # ---------------------------------------------------------------------
 
-def clean_text(text: str) -> str:
+def clean_text(text: str, *, heading: bool = False) -> str:
     """Full normalization producing speakable prose (paragraphs preserved)."""
     text = _normalize_whitespace(text).translate(_PUNCT_LIGATURES)
     text = _strip_artifacts(text)
     text = _normalize_quotes(text)
     text = _reflow(text)
     text = _fix_homoglyphs(text)
-    # "+" is Silero's stress marker, so a literal plus ("2+2") must be spoken.
-    text = re.sub(r"[ \t]*\+[ \t]*", " плюс ", text)
-    # Roman → digits must precede transliteration (else XIV becomes "ксив")
-    # and number expansion (which turns the digits into words).
+    # Preserve explicit + stress before a Cyrillic vowel in a word. A literal
+    # plus (2+2, C++) is spoken; TinyVanya must not interpret it as stress.
+    text = re.sub(r"([аеёиоуыэюяАЕЁИОУЫЭЮЯ])\u0301", r"+\1", text)
+    text = re.sub(r"(?<![А-Яа-яЁё])\+(?![аеёиоуыэюяАЕЁИОУЫЭЮЯ][А-Яа-яЁё])|(?<=[А-Яа-яЁё])\+(?![аеёиоуыэюяАЕЁИОУЫЭЮЯ])", " плюс ", text)
+    if heading and _ROMAN_VALID_RE.fullmatch(text.strip().rstrip(".:")) and text.strip().rstrip(".:"):
+        return _ordinal_to_words(_roman_to_int(text.strip().rstrip(".:")), "й")
     text = _expand_roman(text)
     text = _expand_abbreviations(text)
     text = _expand_numbers(text)
-    text = _transliterate_latin(text)
     # Final tidy: collapse runs of spaces, trim.
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)

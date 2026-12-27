@@ -34,6 +34,20 @@ class MetadataTests(unittest.TestCase):
         self.assertIsNone(document.series_index)
         self.assertEqual(document.chapters[0].text, "Короткое предисловие.")
 
+    def test_fb2_parent_and_child_text_stays_in_source_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "book.fb2"
+            path.write_text(
+                '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><body>'
+                '<p>До разделов.</p><section><title><p>Часть I</p></title>'
+                '<p>До главы.</p><section><title><p>Глава I</p></title><p>Глава.</p></section>'
+                '<p>После главы.</p></section><p>После разделов.</p></body></FictionBook>',
+                encoding="utf-8",
+            )
+            doc = extract(path)
+        self.assertEqual(["До разделов.", "До главы.", "Глава.", "После главы.", "После разделов."],
+                         [chapter.text for chapter in doc.chapters])
+
     @unittest.skipUnless(importlib.util.find_spec("lxml"), "lxml is not installed")
     def test_fb2_sequence_and_verse_are_extracted(self):
         content = """<?xml version="1.0" encoding="utf-8"?>
