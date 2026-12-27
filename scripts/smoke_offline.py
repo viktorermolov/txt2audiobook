@@ -64,6 +64,8 @@ def main() -> None:
         main_chapter.content = (
             "<p>Это <em>не</em>правда. Длина пять сантиметров.</p>"
             "<p>Дата: 12.05.2024. Он пришёл к 5-му дому. Длина 5 см. В XIX веке. Встреча в 15:30. Он сказал Hello, world!</p>"
+            "<p>К-как-то раз К-кто-нибудь сказал: пра-пра-кто-то, кое-то, по-другому-то. "
+            "Как-т+о, к+ое-кто из-з+а ошибки. Но к+ак-то и кто-нибудь остались.</p>"
             "<p>Когда ветер утих, путник поднялся по лестнице, осторожно открыл старый замок, "
             "посмотрел на часы, заметил свет в дальнем окне, вспомнил разговор с другом, "
             "который обещал вернуться до заката, подумал о дороге через лес, где ещё лежал снег, "
@@ -93,7 +95,8 @@ def main() -> None:
         work = cfg.paths.work / str(job.id)
         # The plan includes spoken headings, which cleaned.txt stores separately.
         spoken = " ".join(chunk["text"] for chunk in json.loads((work / "plan.json").read_text()))
-        if "Не уходи." not in spoken or "неправда" not in spoken:
+        if ("Не уходи." not in spoken or "неправда" not in spoken
+                or "К-как-то" not in spoken or "по-другому-то" not in spoken):
             raise AssertionError("Текст EPUB потерян или изменён")
         quality = json.loads((work / "quality.json").read_text())
         if quality["silenced"] or quality["voice"] != args.speaker:

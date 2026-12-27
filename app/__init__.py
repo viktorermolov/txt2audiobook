@@ -6,4 +6,4 @@ import os
 # effect. Disable the uploader for the process lifetime before any import.
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"

@@ -227,6 +227,63 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(1, speak.call_count)
         self.assertFalse((self.root / "x.wav").exists())
 
+    def test_rejected_accents_recover_and_resume_without_changing_plan_or_cache(self) -> None:
+        import numpy as np
+        from tiny_vanya.text import UnsupportedAccent
+
+        rejected = {"К-как-то", "пра-пра-кто-то", "кое-то", "по-другому-то", "как-т+о"}
+        expected = "К, как-то пра пра кто-то кое то по-другому то как-то; к+ак-то, Hello!"
+        original = "К-как-то пра-пра-кто-то кое-то по-другому-то как-т+о; к+ак-то, Hello!"
+        plan = [self.plan[0], synth.Chunk(1, 1, "Вторая", original), self.plan[2]]
+        # Simulate v0.2.2 failing with an intact prefix and unchanged manifest.
+        FakeEngine.fail_texts = {original}
+        with self.assertRaises(synth.SynthError):
+            self.synthesize(plan=plan)
+        prefix = self.audio / "chunk_00000.wav"
+        previous = prefix.read_bytes(), prefix.stat().st_mtime_ns
+        manifest = (self.audio / synth._CACHE_FILE).read_bytes()
+        calls = []
+
+        def pronounce(value, **_):
+            if value in rejected:
+                raise UnsupportedAccent(value)
+            return types.SimpleNamespace(unknown=())
+
+        def speak(value, **_):
+            calls.append(value)
+            if value == original:
+                raise UnsupportedAccent("private input")
+            return np.full(24000, 0.25, dtype=np.float32)
+
+        engine = object.__new__(RealTinyVanyaEngine)
+        engine.model = types.SimpleNamespace(speak=speak, pronunciations={}, frontend="mock")
+        engine.speaker = "M1"
+        with patch.object(synth, "_TinyVanyaEngine", return_value=engine), \
+             patch("tiny_vanya.text.phonemize", side_effect=pronounce):
+            output = self.synthesize(plan=plan)
+        self.assertEqual([original, expected, self.plan[2].text], calls)
+        self.assertEqual(previous, (prefix.read_bytes(), prefix.stat().st_mtime_ns))
+        self.assertEqual(manifest, (self.audio / synth._CACHE_FILE).read_bytes())
+        self.assertEqual(original, plan[1].text)
+        self.assertEqual(3, len(output))
+
+    def test_unrecoverable_accent_is_not_retried_or_converted_to_silence(self) -> None:
+        from unittest.mock import Mock
+        from tiny_vanya.text import UnsupportedAccent
+
+        engine = object.__new__(RealTinyVanyaEngine)
+        speak = Mock(side_effect=UnsupportedAccent("private input"))
+        engine.model = types.SimpleNamespace(speak=speak, pronunciations={}, frontend="mock")
+        engine.speaker = "M1"
+        with patch.object(synth, "_TinyVanyaEngine", return_value=engine), \
+             patch("tiny_vanya.text.phonemize", side_effect=UnsupportedAccent("private input")), \
+             self.assertLogs("synth", level="WARNING") as logs:
+            with self.assertRaisesRegex(synth.SynthError, "Фрагмент 1 из 3"):
+                synth.synthesize_plan(self.plan, self.model, self.audio, retries=2)
+        self.assertEqual(1, speak.call_count)
+        self.assertFalse((self.audio / "chunk_00000.wav").exists())
+        self.assertNotIn("private input", "\n".join(logs.output))
+
     def test_part_metadata_uses_title_from_full_plan(self) -> None:
         info = assemble._ChunkInfo(self.plan[2], self.root / "x.wav", 1.0)
         meta = assemble._build_ffmeta(
